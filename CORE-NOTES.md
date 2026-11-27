@@ -527,6 +527,16 @@ when cargo is not on the PATH, or with `--no-rust`). It needs nothing outside th
 
 ## Changes
 
+- **2026-11-27, capture: a click on a button's words names the button.** A fault from the OpenStage Capture course:
+  on WPF (and many other toolkits) the item under a click on a button is the text inside it, so the interaction notes
+  said "text Start" where they should say "button Start". Now, when the item under the pointer is text or an image,
+  the recorder looks up to three steps up Windows' control view, past wrappers (group, custom) only, for a button,
+  check box, link, list item, menu item, radio button, tab item, tree item or split button, and notes that instead,
+  keeping the text's words when the control has no name (`clicked_item` in
+  `capture/crates/openstage-capture-windows/src/interactions.rs`). The format does not change. 726 tests pass (two
+  new). Not yet tried with real clicks on Windows: see TESTING-TODO.md. The Recorder takes the same change; Author and
+  Capture Express take it when they move to the core's capture code.
+
 - **2026-11-16, the author's answers.** Every choice made without asking is kept: a box scored by a person has no
   answer variable (PSTAT-1 1.3), the two item-statistic labels as the test set words them, all of A11Y-1's choices,
   and all four of BANK-1's (section 8.2). Nothing in a spec or package changes. Still open for the author: reading

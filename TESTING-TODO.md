@@ -2,6 +2,13 @@
 
 Everything else is checked by the scripts (`node tools/check_all.mjs`, and the two tool checkers in CORE-NOTES.md).
 
+## Capture: a click on a button's words (2026-11-27)
+
+- [ ] **Click a button whose content is plain words, with interaction notes on.** For example Tea Timer's Start and
+  Stop buttons, recorded with "Note where the mouse goes and where I click" ticked. The recording's notes should say
+  role "button" and the name Start (or Stop), not "text". Also try one menu item and one tab, if a program at hand has
+  them. The rule is tested only with made-up lists of items, not with Windows' real answers.
+
 ## The .pstat format and the item-analysis test set (2026-11-15)
 
 - [ ] **Open one of the test set's files in the PrismStatistics window.** Double-click
