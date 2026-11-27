@@ -17,11 +17,11 @@ revision, and only then in the tools. These notes are kept current with every ch
 | [Item-analysis test set](testsets/item-analysis/README.md) (C3) | set **2.0.0** | **Ready.** New in 2.0.0: `credited-40`, and a credited question counted credited, never blank (the author's ruling). OpenAssess matches 598 of 598 figures (commit d1ef945, no change needed). PrismStatistics follows it: a build of its commit 98b42b5 (0.2.2) matches all 1,851 figures and opens the 34 reader files as the spec says (its section). |
 | [`@openstage/pstat`](packages/pstat) | **1.3.0** | **Ready.** Reads, writes and checks `.pstat` files, the profiles and their parts (revision 1.3). |
 | [`prismqda-stats`](crates/prismqda-stats) (R5) | **1.0.0**, tag `prismqda-stats-v1.0.0` | **Ready.** The statistics crate, moved here from PrismQDA commit 56a161e unchanged apart from its `Cargo.toml`; its 92 tests (71 against R) pass here. |
-| [Capture format](specs/capture/README.md) (C1) | schema 0.2.5; crates 0.1.0, tag `capture-v0.1.0` | **Rust code and format documents moved here** (priority 3, first part); 724 tests pass. The TypeScript editing code has two drifted copies and moves here after they are merged, in the Recorder round. |
+| [Capture format](specs/capture/README.md) (C1) | schema 0.2.5; crates 0.1.0, tag `capture-v0.1.1` (2026-11-27, the click fix; the crates' version numbers stay 0.1.0) | **Rust code and format documents moved here** (priority 3, first part); 726 tests pass. The TypeScript editing code has two drifted copies and moves here after they are merged, in the Recorder round. |
 | [Accessibility rules](specs/a11y/A11Y-1.md) (C2) | A11Y-1 revision **1.0**; engine `openstage-a11y` 0.1.0, tag `a11y-v0.1.0`; `@openstage/a11y` 0.1.0 | **Ready** (priority 3, second part). One catalogue of 36 machine rules and 6 checks for a person, mapped to WCAG 2.1 AA; PDF Remediator's status words; one contrast arithmetic; the report; the project setting for ignored rules and opt-in blockers (empty unless the author chooses). The engine (Rust, and a command-line program) checks web pages, help sites, EPUB, Word, PowerPoint and WebVTT; PDFs not yet. A test set of 20 cases worked out by hand. |
 | [Bank reader](specs/bank/BANK-1.md) (C4) | BANK-1 revision **1.0** (OpenAssess bank format 1); `@openstage/bank` 0.1.0, tag `bank-v0.1.0` | **Ready** (priority 3, last part). Reads a `.openassess` bank in Node or a browser, with no dependencies: every question with its key, details, folder, pictures, equations, history and when it was last given; what it cannot read is listed. Held to two banks OpenAssess's own code wrote and seven hand-made ones, and read four of the author's own banks (131 questions, kept out of this repository) with every value equal to an independent read. |
 | Author's validator: warn, never block, with opt-in blockers | | Priority 4. Author's session has begun it in its own round (its `CORE-REQUESTS.md` R2: findings warn, `accessibilityBlockers`); the core's part is A11Y-1 sections 5 and 8. See its section below. |
-| Releases | `pstat-v1.3.0`, `item-analysis-v2.0.0` (both 2026-11-16; the earlier `pstat-v1.2.0` and `item-analysis-v1.1.0` stay up), `prismqda-stats-v1.0.0`, `capture-v0.1.0`, `a11y-v0.1.0`, `bank-v0.1.0` | **Published.** The packages as `npm pack` files (`@openstage/pstat`, `@openstage/a11y`, `@openstage/bank`), the item-analysis test set as a zip, the Rust crates as tags. Each tag also fixes the spec and the conformance files as they were. |
+| Releases | `pstat-v1.3.0`, `item-analysis-v2.0.0` (both 2026-11-16; the earlier `pstat-v1.2.0` and `item-analysis-v1.1.0` stay up), `prismqda-stats-v1.0.0`, `capture-v0.1.1` (the earlier `capture-v0.1.0` stays up), `a11y-v0.1.0`, `bank-v0.1.0` | **Published.** The packages as `npm pack` files (`@openstage/pstat`, `@openstage/a11y`, `@openstage/bank`), the item-analysis test set as a zip, the Rust crates as tags. Each tag also fixes the spec and the conformance files as they were. |
 | C7 source ledger, C8 local AI runtime and assistant server | | On the [roadmap](ROADMAP.md), the author's word: agreed, not scheduled. |
 
 ## The .pstat format, in short
@@ -112,7 +112,7 @@ prismqda-stats = { git = "https://github.com/jasonswrench-beep/openstage-core", 
 - Its tests: `cargo test` in `crates/prismqda-stats` (also run by `node tools/check_all.mjs`). The R scripts that made
   its reference values are in `tests/reference/`.
 
-### The capture code (Rust), tag `capture-v0.1.0`
+### The capture code (Rust), tag `capture-v0.1.1`
 
 Folder `capture`: the Rust workspace of six crates that record the screen and read, write and render a recording's
 folder (`openstage-capture-protocol`, `-project`, the engine `openstage-capture`, `-render`, `-windows` and `-cli`),
@@ -121,7 +121,7 @@ it is the same code Capture Express pins (Author commit 4c8d23f) and OpenStage R
 shared `edit.json` examples in `capture-edit/fixtures`, which moved too.
 
 ```toml
-openstage-capture-project = { git = "https://github.com/jasonswrench-beep/openstage-core", tag = "capture-v0.1.0" }
+openstage-capture-project = { git = "https://github.com/jasonswrench-beep/openstage-core", tag = "capture-v0.1.1" }
 ```
 
 The same line, with the crate's name, for `-render`, `-windows` and the others. The rule is the statistics crate's: a
@@ -404,9 +404,9 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 
 ## For the OpenStage Recorder session (the next round)
 
-1. **The capture code has a home here now** (`capture`, tag `capture-v0.1.0`), the same as your `capture` folder at
-   93e2bb8. In your round: depend on the tag instead of your own copy, run your capture checks, and then remove your
-   copy. Until then, a change to it is made here first.
+1. **The capture code has a home here now** (`capture`, tag `capture-v0.1.1`), the same as your `capture` folder at
+   984b8d8 apart from the `repository` line (item 3). In your round: depend on the tag instead of your own copy, run
+   your capture checks, and then remove your copy. Until then, a change to it is made here first.
 2. **The editing code has drifted from Author's.** [specs/capture/README.md](specs/capture/README.md) lists the 13
    files that differ and the webcam placement built on both sides (Author's `capture-edit/src/webcamPlace.ts`, yours
    `capture-timeline/src/webcam-place.ts`). In your round the two copies are merged here, file by file, with the
@@ -493,9 +493,10 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 
 ## For the Capture Express session
 
-1. You pin three capture crates to OpenStage Author's repository (commit 4c8d23f). The same code is in the core at tag
-   `capture-v0.1.0`: change the three `git` lines to the core with that tag (same crate names, no code changes), run
-   your checks, and from then on take capture fixes from the core.
+1. You pin three capture crates to OpenStage Author's repository (commit 4c8d23f). The core's tag `capture-v0.1.1` has
+   that code and one fix (2026-11-27: a click on a button's words is noted as the button): change the three `git`
+   lines to the core with that tag (same crate names, no code changes on your side), run your checks, and from then on
+   take capture fixes from the core.
 2. **The accessibility rules (C2) answer your `CORE-REQUESTS.md` item 2**: a Rust crate, `openstage-a11y` at tag
    `a11y-v0.1.0` (dependencies `serde`, `serde_json`, `flate2`, all already in your lock file; no Node, no network).
    It reads your single-page web page (pictures as `data:` addresses are fine), the `.docx` and the `.pptx`, and
@@ -532,7 +533,7 @@ when cargo is not on the PATH, or with `--no-rust`). It needs nothing outside th
   said "text Start" where they should say "button Start". Now, when the item under the pointer is text or an image,
   the recorder looks up to three steps up Windows' control view, past wrappers (group, custom) only, for a button,
   check box, link, list item, menu item, radio button, tab item, tree item or split button, and notes that instead,
-  keeping the text's words when the control has no name (`clicked_item` in
+  keeping the text's words when the control has no name, tag `capture-v0.1.1` (`clicked_item` in
   `capture/crates/openstage-capture-windows/src/interactions.rs`). The format does not change. 726 tests pass (two
   new). Not yet tried with real clicks on Windows: see TESTING-TODO.md. The Recorder takes the same change; Author and
   Capture Express take it when they move to the core's capture code.
