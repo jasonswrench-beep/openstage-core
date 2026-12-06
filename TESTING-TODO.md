@@ -2,6 +2,18 @@
 
 Everything else is checked by the scripts (`node tools/check_all.mjs`, and the two tool checkers in CORE-NOTES.md).
 
+## Capture on a Mac (started 2026-12-06)
+
+The capture code is being given a Mac side, for OpenStage Recorder's Mac version (Apple silicon, macOS 13 or later).
+It is built and its tests run on a GitHub Mac on every change (the "Capture on a Mac" check), but a GitHub Mac has
+no screen to share and no one to allow screen recording, so nothing below has been seen working yet.
+
+- [ ] **Record a display on a Mac.** Once OpenStage Recorder's Mac test build exists, record the main display for
+  about ten seconds. The Mac should first ask to allow screen recording (System Settings, Privacy and Security,
+  Screen and System Audio Recording). The video should be sharp (full Retina size) and smooth.
+- [ ] **Record one window on a Mac.** Choose a window from the list, record it, then close that window while
+  recording: the recording should stop by itself and keep what was recorded.
+
 ## Capture: a click on a button's words (2026-11-27)
 
 - [ ] **Click a button whose content is plain words, with interaction notes on.** For example Tea Timer's Start and

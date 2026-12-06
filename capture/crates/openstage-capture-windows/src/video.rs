@@ -1436,7 +1436,7 @@ mod tests {
         assert!(find(&checks, "crash-scan").message.contains("no usable start"));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn on_other_systems_the_video_test_says_it_needs_windows() {
         let dir = tempfile::tempdir().unwrap();

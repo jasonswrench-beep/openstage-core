@@ -21,6 +21,10 @@ mod echo;
 mod export;
 mod hide;
 mod interactions;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+mod mac_setup;
 mod make_edit;
 mod pick;
 mod pick_window;
@@ -205,7 +209,7 @@ impl DisplayInfo {
 }
 
 /// Number the displays: the main one first, then the rest left to right (then top to bottom).
-#[cfg_attr(not(windows), allow(dead_code))] // only the Windows build calls it; tests run it everywhere
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the Windows and Mac builds call it; tests run it everywhere
 pub(crate) fn number_displays(mut displays: Vec<DisplayInfo>) -> Vec<DisplayInfo> {
     displays.sort_by_key(|d| (!d.main, d.x, d.y));
     for (i, d) in displays.iter_mut().enumerate() {
@@ -355,16 +359,20 @@ pub fn system_platform() -> Box<dyn Platform> {
     {
         Box::new(win::WindowsPlatform)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(mac::MacPlatform)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Box::new(NotWindows)
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 struct NotWindows;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Platform for NotWindows {
     fn windows_version(&self) -> Result<WindowsVersion, ScreenError> {
         Err(ScreenError::NotWindows)
@@ -780,7 +788,7 @@ mod tests {
         assert!(WindowsVersion { major: 11, minor: 0, build: 1 }.is_windows_11_or_later());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn on_other_systems_the_test_says_screen_capture_needs_windows() {
         let dir = tempfile::tempdir().unwrap();

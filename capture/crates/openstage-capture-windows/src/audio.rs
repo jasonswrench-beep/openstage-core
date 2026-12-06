@@ -1635,7 +1635,7 @@ mod tests {
         assert!(find(&checks, "outputs-tried").message.contains("None of them could be listened to"));
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn on_other_systems_the_sound_test_says_it_needs_windows() {
         let dir = tempfile::tempdir().unwrap();
