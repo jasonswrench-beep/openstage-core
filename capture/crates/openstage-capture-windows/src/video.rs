@@ -1162,7 +1162,11 @@ mod tests {
         let (ok, checks, _dir) = run(&video);
         assert!(!ok);
         assert_eq!(checks.len(), 1);
-        assert!(checks[0].message.contains("Media Feature Pack"));
+        if cfg!(windows) {
+            assert!(checks[0].message.contains("Media Feature Pack"));
+        } else {
+            assert!(checks[0].message.contains("macOS's video tools would not start: code 0xC00D36FA"));
+        }
     }
 
     #[test]
