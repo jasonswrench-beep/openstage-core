@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs every check of the core on a Mac (Apple silicon), on every change: the capture code's build and tests, the
+# other Rust crates' tests (openstage-a11y, prismqda-stats), the packages' tests and the test sets (all through
+# tools/check_all.mjs, the same script as on Windows), and the capture code's rules and licences.
+# It cannot record: a GitHub Mac has no screen to share and no one to allow screen recording, so the checks that need
+# a real screen, microphone or camera run only on a person's Mac (see TESTING-TODO.md).
+name: The core on a Mac
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Rust
+        run: rustup update stable && rustup default stable
+      - name: Build the capture code
+        working-directory: capture
+        run: cargo build --workspace --locked
+      - name: Every check (packages, test sets, Rust crates, capture tests)
+        run: node tools/check_all.mjs
+      - name: The capture code's rules and licences
+        working-directory: capture
+        run: python3 tools/check_rules.py

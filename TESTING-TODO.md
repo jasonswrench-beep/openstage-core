@@ -5,7 +5,7 @@ Everything else is checked by the scripts (`node tools/check_all.mjs`, and the t
 ## Capture on a Mac (started 2026-12-06)
 
 The capture code is being given a Mac side, for OpenStage Recorder's Mac version (Apple silicon, macOS 13 or later).
-It is built and its tests run on a GitHub Mac on every change (the "Capture on a Mac" check), but a GitHub Mac has
+It is built and its tests run on a GitHub Mac on every change (the "The core on a Mac" check), but a GitHub Mac has
 no screen to share and no one to allow screen recording, so nothing below has been seen working yet.
 
 - [ ] **Record a display on a Mac.** Once OpenStage Recorder's Mac test build exists, record the main display for

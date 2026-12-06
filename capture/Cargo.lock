@@ -536,7 +536,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openstage-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openstage-capture-project",
  "openstage-capture-protocol",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-capture-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "openstage-capture",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-capture-project"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "serde",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-capture-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-capture-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openstage-capture-project",
  "serde_json",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-capture-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "dispatch2",

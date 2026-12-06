@@ -11,7 +11,7 @@ item moves from here into CORE-NOTES when the author schedules it.
 1. **Now:** OpenAssess and PrismStatistics finish their rounds on what the core published (PSTAT-1 1.2, set 1.1.0,
    `prismqda-stats`). Meanwhile the core does priority 3, so the next round has packages to move onto.
 2. **Next, together:** OpenExplainer, OpenStage Recorder and PrismQDA.
-   - Recorder (with Author): move to the core's capture code (tag `capture-v0.1.1`), and merge the two drifted
+   - Recorder (with Author): move to the core's capture code (tag `capture-v0.2.0`, with the Mac side), and merge the two drifted
      copies of the editing code into one core package (the list is in `specs/capture/README.md`). Capture Express
      moves its three pins to the same tag.
    - OpenExplainer and Recorder: the accessibility rules (C2), ready since 2026-11-16 (A11Y-1, the engine at tag
