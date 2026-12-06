@@ -28,6 +28,6 @@ jobs:
       - name: Build
         run: cargo build --workspace --locked
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Rules and licences
         run: python3 tools/check_rules.py

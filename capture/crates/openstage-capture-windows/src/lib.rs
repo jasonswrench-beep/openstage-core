@@ -565,7 +565,7 @@ pub fn run_screen_test_with(platform: &dyn Platform, opts: &ScreenTestOptions, r
             "screen-capture",
             false,
             format!(
-                "No pictures arrived from {} in {:.1} seconds. Windows only sends a picture when something on the screen changes, so a completely still screen can look like this. Try again while moving a window.",
+                "No pictures arrived from {} in {:.1} seconds. {OS} only sends a picture when something on the screen changes, so a completely still screen can look like this. Try again while moving a window.",
                 display.describe(),
                 run_for.as_secs_f64()
             ),
@@ -640,7 +640,9 @@ mod tests {
         fn next_frame(&mut self, timeout: Duration) -> Option<Frame> {
             match self.frames.pop_front() {
                 Some(f) => {
-                    sleep(Duration::from_millis(5));
+                    // Short: a busy test machine (a GitHub Mac especially) can sleep several times longer than asked,
+                    // and 61 pictures must still arrive within the one-second test.
+                    sleep(Duration::from_millis(1));
                     Some(f)
                 }
                 None => {
@@ -730,7 +732,7 @@ mod tests {
             ["windows-version", "capture-support", "displays", "screen-capture", "frame-rate", "pictures-saved"]
         );
         assert!(find(&checks, "displays").message.contains("Display 1, 1920 by 1080, main display"));
-        assert!(find(&checks, "screen-capture").message.contains("61 pictures"));
+        assert!(find(&checks, "screen-capture").message.contains("61 pictures"), "{checks:?}");
         for name in ["first.bmp", "last.bmp"] {
             let bytes = fs::read(dir.path().join("out").join(name)).unwrap();
             assert_eq!(&bytes[0..2], b"BM");
