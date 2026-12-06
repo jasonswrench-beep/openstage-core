@@ -13,6 +13,22 @@ no screen to share and no one to allow screen recording, so nothing below has be
   Screen and System Audio Recording). The video should be sharp (full Retina size) and smooth.
 - [ ] **Record one window on a Mac.** Choose a window from the list, record it, then close that window while
   recording: the recording should stop by itself and keep what was recorded.
+- [ ] **Choose a window by clicking it on a Mac.** Use "Click a window" and click any window: the click should not
+  press anything in that window, and the window should be chosen. Escape should cancel. The Mac asks for
+  Accessibility the first time.
+- [ ] **Record the microphone and the Mac's own sound.** Speak while a video plays. Both should be heard in the
+  recording, in step with the picture. The Mac asks for the microphone the first time; the Mac's own sound uses the
+  screen recording permission.
+- [ ] **Record the camera on a Mac.** Turn the camera on for a short recording: the camera video should be there and
+  as long as the recording. The Mac asks for the camera the first time.
+- [ ] **Interaction notes on a Mac.** Record with "Note where the mouse goes and where I click" and the key notes on.
+  Clicks should name the button clicked (with Accessibility allowed), keys should be noted (with Input Monitoring
+  allowed), and nothing typed into a password field should be noted. Command shows as the Windows key in the notes.
+- [ ] **Countdown and cue sounds on a Mac.** The start and stop cues should be heard.
+- [ ] **Export a video on a Mac.** Export a recording with a caption or title on it. The MP4 should play in QuickTime
+  Player, with the words sharp and in the right place. Pressing Cancel should stop it and remove the half-made file.
+- [ ] **A recording cut short on a Mac.** Force-quit OpenStage Recorder while recording, open it again, and recover
+  the recording: what was recorded up to about two seconds before should be kept.
 
 ## Capture: a click on a button's words (2026-11-27)
 

@@ -146,7 +146,11 @@ impl Platform for MacPlatform {
         Ok(number_displays(found))
     }
 
-    fn start_display_capture(&self, display: &DisplayInfo, with_cursor: bool) -> Result<Box<dyn FrameSource>, ScreenError> {
+    fn start_display_capture(
+        &self,
+        display: &DisplayInfo,
+        with_cursor: bool,
+    ) -> Result<Box<dyn FrameSource>, ScreenError> {
         let content = shareable_content()?;
         let displays = unsafe { content.displays() };
         let wanted = display.handle as CGDirectDisplayID;
@@ -168,7 +172,11 @@ impl Platform for MacPlatform {
         list_windows()
     }
 
-    fn start_window_capture(&self, window: &WindowInfo, with_cursor: bool) -> Result<Box<dyn FrameSource>, ScreenError> {
+    fn start_window_capture(
+        &self,
+        window: &WindowInfo,
+        with_cursor: bool,
+    ) -> Result<Box<dyn FrameSource>, ScreenError> {
         let content = shareable_content()?;
         let windows = unsafe { content.windows() };
         let wanted = window.handle as u32;
@@ -177,14 +185,13 @@ impl Platform for MacPlatform {
             .find(|w| unsafe { w.windowID() } == wanted)
             .ok_or_else(|| ScreenError::Failed(format!("The window {} is no longer open.", window.title)))?;
         let filter = unsafe { SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &sc_window) };
-        let source = MacCapture::start(
-            &filter,
-            window.width,
-            window.height,
-            with_cursor,
-            Some((wanted, window.title.clone())),
-        )?;
+        let source =
+            MacCapture::start(&filter, window.width, window.height, with_cursor, Some((wanted, window.title.clone())))?;
         Ok(Box::new(source))
+    }
+
+    fn pick_window(&self, wait: Duration) -> Result<crate::WindowPick, ScreenError> {
+        crate::mac_pick_window::pick_window(wait)
     }
 
     fn hide_windows(&self, words: &[String]) -> Result<HideProvider, ScreenError> {
@@ -245,13 +252,17 @@ fn describe_window_list(list: &CFRetained<CFArray>) -> Vec<ShownWindow> {
     // A CFArray of CFDictionary is the same object as an NSArray of NSDictionary.
     let list: &NSArray<NSDictionary<NSString, AnyObject>> =
         unsafe { &*(CFRetained::as_ptr(list).as_ptr() as *const NSArray<NSDictionary<NSString, AnyObject>>) };
-    let key = |k: &'static objc2_core_foundation::CFString| -> &NSString { unsafe { &*(k as *const _ as *const NSString) } };
+    let key =
+        |k: &'static objc2_core_foundation::CFString| -> &NSString { unsafe { &*(k as *const _ as *const NSString) } };
     let scale = main_scale();
     let mut found = Vec::new();
     for info in list.iter() {
         let number = |k| info.objectForKey(key(k)).and_then(|v| v.downcast::<NSNumber>().ok());
         let text = |k| {
-            info.objectForKey(key(k)).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default()
+            info.objectForKey(key(k))
+                .and_then(|v| v.downcast::<NSString>().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default()
         };
         let layer = unsafe { number(kCGWindowLayer) }.map(|n| n.intValue()).unwrap_or(1);
         if layer != 0 {
@@ -573,7 +584,9 @@ impl FrameSource for MacCapture {
             }
             return None;
         }
-        stopped.map(|words| format!("The Mac stopped the screen capture ({words}). Everything recorded until then has been kept."))
+        stopped.map(|words| {
+            format!("The Mac stopped the screen capture ({words}). Everything recorded until then has been kept.")
+        })
     }
 }
 

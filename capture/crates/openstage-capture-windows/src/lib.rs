@@ -9,6 +9,9 @@
 //! This crate does not record to a capture project yet. [`run_screen_test`] only proves that
 //! pictures arrive, how steadily, and that they show the screen.
 
+/// The name of the system, for messages that say which system did something.
+pub(crate) const OS: &str = if cfg!(windows) { "Windows" } else { "macOS" };
+
 mod audio;
 mod balance;
 mod bmp;
@@ -24,7 +27,23 @@ mod interactions;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
+mod mac_audio;
+#[cfg(target_os = "macos")]
+mod mac_camera;
+#[cfg(target_os = "macos")]
+mod mac_cues;
+#[cfg(target_os = "macos")]
+mod mac_interactions;
+#[cfg(target_os = "macos")]
+mod mac_pick_window;
+#[cfg(target_os = "macos")]
+mod mac_pictures;
+#[cfg(target_os = "macos")]
 mod mac_setup;
+#[cfg(target_os = "macos")]
+mod mac_text;
+#[cfg(target_os = "macos")]
+mod mac_video;
 mod make_edit;
 mod pick;
 mod pick_window;
@@ -57,6 +76,8 @@ mod win_layered;
 #[cfg(windows)]
 mod win_outline;
 #[cfg(windows)]
+mod win_pick_window;
+#[cfg(windows)]
 mod win_pictures;
 #[cfg(windows)]
 mod win_region;
@@ -66,8 +87,6 @@ mod win_setup;
 mod win_text;
 #[cfg(windows)]
 mod win_video;
-#[cfg(windows)]
-mod win_pick_window;
 #[cfg(windows)]
 mod win_windows;
 mod window;
@@ -104,27 +123,39 @@ pub fn system_interaction_platform() -> Box<dyn InteractionPlatform> {
     {
         Box::new(crate::win_interactions::WindowsInteractions::new())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(crate::mac_interactions::MacInteractions)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Box::new(NoInteractions)
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 struct NoInteractions;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl InteractionPlatform for NoInteractions {
     fn start(&self, _: &InteractionSetup, _: SharedTimeline) -> Result<Box<dyn InteractionSource>, String> {
         Err("Noting the mouse and keyboard only works on Windows.".to_string())
     }
 }
 
+pub use hide::{
+    cover, matches_any, parse_words, HideProvider, HideRect, HidingSource, HIDE_COLOUR, MAX_WORDS, MAX_WORD_LEN,
+};
+#[cfg(target_os = "macos")]
+pub use mac_pictures::MacPictures;
+#[cfg(target_os = "macos")]
+pub use mac_text::MacText;
 pub use make_edit::{edit_from_take, EditOptions};
 pub use openstage_capture_project::fmp4::{repair_file, scan_file, Mp4Scan, Repair, TopBox};
 pub use pick::{region_numbers, run_pick_region, run_pick_region_with, PickRegionOptions};
-pub use pick_window::{run_pick_window, run_pick_window_with, PickWindowOptions, WindowPick, DEFAULT_WAIT as PICK_WINDOW_WAIT};
-pub use hide::{cover, matches_any, parse_words, HideProvider, HideRect, HidingSource, HIDE_COLOUR, MAX_WORDS, MAX_WORD_LEN};
+pub use pick_window::{
+    run_pick_window, run_pick_window_with, PickWindowOptions, WindowPick, DEFAULT_WAIT as PICK_WINDOW_WAIT,
+};
 pub use queue::{FramePool, FrameQueue};
 pub use record::{remove_leftover_warmups, ScreenMedia, DECLARED_LOSS_MS, SCREEN_FILE};
 pub use region::{crop, crop_into, CroppedSource, Region, MIN_SIDE as REGION_MIN_SIDE};
