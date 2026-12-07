@@ -26,6 +26,9 @@ pub struct Document {
     /// The words at the top of each page, such as the book's title. None for no running header.
     #[serde(default)]
     pub header: Option<String>,
+    /// The words at the bottom left of each page, beside the page number (revision 1.1). None for none.
+    #[serde(default)]
+    pub footer: Option<String>,
     /// Page numbers at the foot of each page.
     #[serde(default = "yes")]
     pub page_numbers: bool,

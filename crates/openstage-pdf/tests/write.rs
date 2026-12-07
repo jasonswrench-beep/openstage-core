@@ -124,6 +124,7 @@ fn every_kind() -> Document {
         creator: Some("openstage-pdf tests".into()),
         page: PageSetup::default(),
         header: Some("A guide to the sample program".into()),
+        footer: Some("Sample Company, 2026".into()),
         page_numbers: true,
         bare_first_page: true,
         accent: Some("#1F3A5F".into()),

@@ -668,6 +668,13 @@ fn render(doc: &Document, mut flow: Flow) -> Result<Vec<u8>, String> {
                     surface.draw_text(Point::from_xy(left, y), fonts::font(Style::PLAIN), SMALL, header, false, TextDirection::Auto);
                     surface.end_tagged();
                 }
+                if let Some(footer) = doc.footer.as_ref().filter(|f| !f.trim().is_empty()) {
+                    surface.start_tagged(ContentTag::Artifact(Artifact::with_kind(ArtifactType::Footer)));
+                    surface.set_fill(Some(fill(MUTED)));
+                    let y = doc.page.height - doc.page.margin / 2.0;
+                    surface.draw_text(Point::from_xy(left, y), fonts::font(Style::PLAIN), SMALL, footer, false, TextDirection::Auto);
+                    surface.end_tagged();
+                }
                 if doc.page_numbers {
                     let n = (pi + 1).to_string();
                     let w = fonts::width(Style::PLAIN, SMALL, &n);

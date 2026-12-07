@@ -1,6 +1,7 @@
 # PDF-DOC-1: a document for the suite's PDF writer
 
-Revision 1.0, 2026-12-06. The writer is the crate `openstage-pdf` (`crates/openstage-pdf`), tag `pdf-v0.1.0`.
+Revision 1.1, 2026-12-06. The writer is the crate `openstage-pdf` (`crates/openstage-pdf`), tag `pdf-v0.2.0`. Revision 1.1 adds
+`footer`; a document of revision 1.0 is a document of 1.1. (Revision 1.0 was tag `pdf-v0.1.0`, which refuses `footer`.)
 
 A tool that wants a PDF does not lay out pages. It writes what its document is made of, in reading order, as one JSON
 object, and the writer lays out the pages and writes a tagged PDF meant to meet PDF/UA-1. So every tool gets the same
@@ -19,12 +20,13 @@ UTF-8 JSON, one object. A field the format does not name is refused (so a misspe
 | `creator` | string | no | The program that made the document, for the file's properties. |
 | `page` | object | no | `width`, `height` and `margin`, in points (72 to the inch). Default A4 with 2 cm margins: 595.28, 841.89, 56.69. US Letter is 612, 792. The margin is at least 18. |
 | `header` | string | no | The words at the top of every page (a running header). Left out: none. |
+| `footer` | string | no | Words at the bottom left of every page, beside the page number (revision 1.1). Left out: none. |
 | `page_numbers` | boolean | no, default true | A page number at the foot of every page. |
-| `bare_first_page` | boolean | no, default false | No header and no page number on the first page (a title page). |
+| `bare_first_page` | boolean | no, default false | No header, footer or page number on the first page (a title page). |
 | `accent` | string | no | The colour of headings, callout labels and bars, `"#RRGGBB"`. The caller makes sure it is dark enough on white (4.5 to 1). Default near-black. |
 | `blocks` | array | yes | The blocks, in reading order (section 2). |
 
-The header and the page numbers are marked as artifacts, so a screen reader does not read them on every page.
+The header, the footer and the page numbers are marked as artifacts, so a screen reader does not read them on every page.
 
 ## 2. Blocks
 
@@ -67,7 +69,7 @@ crate's tests write a file with every kind of block (`target/pdf-samples/`), and
 (veraPDF 1.30.3, 2026-12-06). What no checker can judge (good descriptions, a sensible heading order) stays the tool's and
 the author's.
 
-## 6. Limits of revision 1.0
+## 6. Limits of revision 1.1
 
 - One font family, Source Sans 3 (Latin, Greek and Cyrillic). Text in other scripts is kept and read but drawn as empty boxes;
   the writer says so.

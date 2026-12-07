@@ -1,6 +1,6 @@
 # Core notes
 
-**Updated 2026-12-06 (the PDF writer, tag `pdf-v0.1.0`; the capture code runs on a Mac, tag `capture-v0.2.0`).** Repository
+**Updated 2026-12-06 (the PDF writer, tag `pdf-v0.2.0` with a footer; the capture code runs on a Mac, tag `capture-v0.2.0`).** Repository
 `jasonswrench-beep/openstage-core`, **public since 2026-11-15**. Working folder on the author's PC:
 `C:\Dev\openstage-core`.
 
@@ -18,7 +18,7 @@ revision, and only then in the tools. These notes are kept current with every ch
 | [`@openstage/pstat`](packages/pstat) | **1.3.0** | **Ready.** Reads, writes and checks `.pstat` files, the profiles and their parts (revision 1.3). |
 | [`prismqda-stats`](crates/prismqda-stats) (R5) | **1.0.0**, tag `prismqda-stats-v1.0.0` | **Ready.** The statistics crate, moved here from PrismQDA commit 56a161e unchanged apart from its `Cargo.toml`; its 92 tests (71 against R) pass here. |
 | [Capture format](specs/capture/README.md) (C1) | schema 0.2.5; crates **0.2.0**, tag `capture-v0.2.0` (2026-12-06, the Mac side) | **Rust code and format documents moved here** (priority 3, first part); runs on Windows and on Apple silicon Macs (macOS 13 or later); 727 tests pass on Windows, and every check passes on a GitHub Mac. The TypeScript editing code has two drifted copies and moves here after they are merged, in the Recorder round. |
-| [PDF writer](specs/pdf/PDF-DOC-1.md) | PDF-DOC-1 revision **1.0**; crate `openstage-pdf` **0.1.0**, tag `pdf-v0.1.0` (2026-12-06) | **Ready.** A plain list of blocks in, a tagged PDF/UA-1 file out, with no browser engine, so it works on a Mac. Asked for by Capture Express (`CORE-REQUESTS.md` section 0) and OpenExplainer (the Mac version). Its samples pass veraPDF 1.30.3's PDF/UA-1 check. Not yet heard with a screen reader. |
+| [PDF writer](specs/pdf/PDF-DOC-1.md) | PDF-DOC-1 revision **1.1**; crate `openstage-pdf` **0.2.0**, tag `pdf-v0.2.0` (2026-12-06) | **Ready.** A plain list of blocks in, a tagged PDF/UA-1 file out, with no browser engine, so it works on a Mac. Asked for by Capture Express (`CORE-REQUESTS.md` section 0) and OpenExplainer (the Mac version). Its samples pass veraPDF 1.30.3's PDF/UA-1 check. Not yet heard with a screen reader. |
 | [Accessibility rules](specs/a11y/A11Y-1.md) (C2) | A11Y-1 revision **1.0**; engine `openstage-a11y` 0.1.0, tag `a11y-v0.1.0`; `@openstage/a11y` 0.1.0 | **Ready** (priority 3, second part). One catalogue of 36 machine rules and 6 checks for a person, mapped to WCAG 2.1 AA; PDF Remediator's status words; one contrast arithmetic; the report; the project setting for ignored rules and opt-in blockers (empty unless the author chooses). The engine (Rust, and a command-line program) checks web pages, help sites, EPUB, Word, PowerPoint and WebVTT; PDFs not yet. A test set of 20 cases worked out by hand. |
 | [Bank reader](specs/bank/BANK-1.md) (C4) | BANK-1 revision **1.0** (OpenAssess bank format 1); `@openstage/bank` 0.1.0, tag `bank-v0.1.0` | **Ready** (priority 3, last part). Reads a `.openassess` bank in Node or a browser, with no dependencies: every question with its key, details, folder, pictures, equations, history and when it was last given; what it cannot read is listed. Held to two banks OpenAssess's own code wrote and seven hand-made ones, and read four of the author's own banks (131 questions, kept out of this repository) with every value equal to an independent read. |
 | Author's validator: warn, never block, with opt-in blockers | | Priority 4. Author's session has begun it in its own round (its `CORE-REQUESTS.md` R2: findings warn, `accessibilityBlockers`); the core's part is A11Y-1 sections 5 and 8. See its section below. |
@@ -435,7 +435,7 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 
 ## For the OpenExplainer session (the next round)
 
-0. **The PDF writer**, `openstage-pdf` at tag `pdf-v0.1.0` (`specs/pdf/PDF-DOC-1.md`), is what the Mac version uses for its
+0. **The PDF writer**, `openstage-pdf` at tag `pdf-v0.2.0` (`specs/pdf/PDF-DOC-1.md`), is what the Mac version uses for its
    PDF (the owner's choice, 2026-12-06), and Windows moves to it too now that its samples pass veraPDF's PDF/UA-1 check.
 
 1. **The accessibility rules (C2) are what your `CORE-REQUESTS.md` item 2 asked for**: A11Y-1, the engine at tag
@@ -510,7 +510,7 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 ## For the Capture Express session
 
 0. **The PDF writer you asked for** (`CORE-REQUESTS.md` section 0, "a PDF writer the core shares") is `openstage-pdf` at tag
-   `pdf-v0.1.0`: write your guide as a PDF-DOC-1 document (`specs/pdf/PDF-DOC-1.md`) and call `write_json`; it works on
+   `pdf-v0.2.0`: write your guide as a PDF-DOC-1 document (`specs/pdf/PDF-DOC-1.md`) and call `write_json`; it works on
    Windows and on a Mac, so the Mac version can offer PDF. Ship `crates/openstage-pdf/fonts/LICENSE-SourceSans3.md` with
    your third-party notices.
 
@@ -548,6 +548,10 @@ sets' checksums, and `cargo test` for each crate (the accessibility engine's run
 when cargo is not on the PATH, or with `--no-rust`). It needs nothing outside the repository.
 
 ## Changes
+
+- **2026-12-06, PDF-DOC-1 revision 1.1 and `openstage-pdf` 0.2.0, tag `pdf-v0.2.0`: a footer.** An optional `footer`, words at the
+  bottom left of every page beside the page number, marked as an artifact like the header. OpenExplainer asked for it: its book
+  has footer words, and its PDF moves to this writer on Windows as well as the Mac. A revision 1.0 document is unchanged.
 
 - **2026-12-06, the PDF writer: PDF-DOC-1 revision 1.0 and `openstage-pdf` 0.1.0, tag `pdf-v0.1.0`.** A tool writes its
   document as a list of blocks in reading order (headings, paragraphs, lists, pictures, tables, callouts, code, contents)
