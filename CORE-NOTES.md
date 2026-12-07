@@ -1,6 +1,6 @@
 # Core notes
 
-**Updated 2026-12-06 (the capture code runs on a Mac: tag `capture-v0.2.0`).** Repository
+**Updated 2026-12-06 (the PDF writer, tag `pdf-v0.1.0`; the capture code runs on a Mac, tag `capture-v0.2.0`).** Repository
 `jasonswrench-beep/openstage-core`, **public since 2026-11-15**. Working folder on the author's PC:
 `C:\Dev\openstage-core`.
 
@@ -18,6 +18,7 @@ revision, and only then in the tools. These notes are kept current with every ch
 | [`@openstage/pstat`](packages/pstat) | **1.3.0** | **Ready.** Reads, writes and checks `.pstat` files, the profiles and their parts (revision 1.3). |
 | [`prismqda-stats`](crates/prismqda-stats) (R5) | **1.0.0**, tag `prismqda-stats-v1.0.0` | **Ready.** The statistics crate, moved here from PrismQDA commit 56a161e unchanged apart from its `Cargo.toml`; its 92 tests (71 against R) pass here. |
 | [Capture format](specs/capture/README.md) (C1) | schema 0.2.5; crates **0.2.0**, tag `capture-v0.2.0` (2026-12-06, the Mac side) | **Rust code and format documents moved here** (priority 3, first part); runs on Windows and on Apple silicon Macs (macOS 13 or later); 727 tests pass on Windows, and every check passes on a GitHub Mac. The TypeScript editing code has two drifted copies and moves here after they are merged, in the Recorder round. |
+| [PDF writer](specs/pdf/PDF-DOC-1.md) | PDF-DOC-1 revision **1.0**; crate `openstage-pdf` **0.1.0**, tag `pdf-v0.1.0` (2026-12-06) | **Ready.** A plain list of blocks in, a tagged PDF/UA-1 file out, with no browser engine, so it works on a Mac. Asked for by Capture Express (`CORE-REQUESTS.md` section 0) and OpenExplainer (the Mac version). Its samples pass veraPDF 1.30.3's PDF/UA-1 check. Not yet heard with a screen reader. |
 | [Accessibility rules](specs/a11y/A11Y-1.md) (C2) | A11Y-1 revision **1.0**; engine `openstage-a11y` 0.1.0, tag `a11y-v0.1.0`; `@openstage/a11y` 0.1.0 | **Ready** (priority 3, second part). One catalogue of 36 machine rules and 6 checks for a person, mapped to WCAG 2.1 AA; PDF Remediator's status words; one contrast arithmetic; the report; the project setting for ignored rules and opt-in blockers (empty unless the author chooses). The engine (Rust, and a command-line program) checks web pages, help sites, EPUB, Word, PowerPoint and WebVTT; PDFs not yet. A test set of 20 cases worked out by hand. |
 | [Bank reader](specs/bank/BANK-1.md) (C4) | BANK-1 revision **1.0** (OpenAssess bank format 1); `@openstage/bank` 0.1.0, tag `bank-v0.1.0` | **Ready** (priority 3, last part). Reads a `.openassess` bank in Node or a browser, with no dependencies: every question with its key, details, folder, pictures, equations, history and when it was last given; what it cannot read is listed. Held to two banks OpenAssess's own code wrote and seven hand-made ones, and read four of the author's own banks (131 questions, kept out of this repository) with every value equal to an independent read. |
 | Author's validator: warn, never block, with opt-in blockers | | Priority 4. Author's session has begun it in its own round (its `CORE-REQUESTS.md` R2: findings warn, `accessibilityBlockers`); the core's part is A11Y-1 sections 5 and 8. See its section below. |
@@ -434,6 +435,9 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 
 ## For the OpenExplainer session (the next round)
 
+0. **The PDF writer**, `openstage-pdf` at tag `pdf-v0.1.0` (`specs/pdf/PDF-DOC-1.md`), is what the Mac version uses for its
+   PDF (the owner's choice, 2026-12-06), and Windows moves to it too now that its samples pass veraPDF's PDF/UA-1 check.
+
 1. **The accessibility rules (C2) are what your `CORE-REQUESTS.md` item 2 asked for**: A11Y-1, the engine at tag
    `a11y-v0.1.0`, and `@openstage/a11y` 0.1.0. Answers, point by point:
    - A package with no runtime dependencies that takes an output and returns findings: the engine is a Rust crate
@@ -505,6 +509,11 @@ Read against your handoff of 2026-11-15 (`CORE-HANDOFF.md`, `CORE-REQUESTS.md`).
 
 ## For the Capture Express session
 
+0. **The PDF writer you asked for** (`CORE-REQUESTS.md` section 0, "a PDF writer the core shares") is `openstage-pdf` at tag
+   `pdf-v0.1.0`: write your guide as a PDF-DOC-1 document (`specs/pdf/PDF-DOC-1.md`) and call `write_json`; it works on
+   Windows and on a Mac, so the Mac version can offer PDF. Ship `crates/openstage-pdf/fonts/LICENSE-SourceSans3.md` with
+   your third-party notices.
+
 1. You pin three capture crates to OpenStage Author's repository (commit 4c8d23f). The core's tag `capture-v0.2.0` has
    that code, the Mac side, and fixes, among them one (2026-11-27: a click on a button's words is noted as the button): change the three `git`
    lines to the core with that tag (same crate names, no code changes on your side), run your checks, and from then on
@@ -539,6 +548,14 @@ sets' checksums, and `cargo test` for each crate (the accessibility engine's run
 when cargo is not on the PATH, or with `--no-rust`). It needs nothing outside the repository.
 
 ## Changes
+
+- **2026-12-06, the PDF writer: PDF-DOC-1 revision 1.0 and `openstage-pdf` 0.1.0, tag `pdf-v0.1.0`.** A tool writes its
+  document as a list of blocks in reading order (headings, paragraphs, lists, pictures, tables, callouts, code, contents)
+  and the crate lays out the pages and writes a tagged PDF meant to meet PDF/UA-1, with bookmarks, links, contents page
+  numbers and the header and page numbers as artifacts. It uses krilla 0.8 (MIT or Apache-2.0), which checks the PDF/UA-1
+  rules it can while writing, and the Source Sans 3 fonts (SIL Open Font License 1.1, copied from OpenStage Guide). The
+  tests' sample files pass veraPDF 1.30.3's PDF/UA-1 check on Windows. Limits are in the format's section 6 (one font
+  family, left to right, no monospaced font, table rows not split).
 
 - **2026-12-06, capture: the Mac side, tag `capture-v0.2.0`.** The capture code records, takes notes and exports on
   Apple silicon Macs (see "On a Mac" above), for OpenStage Recorder's Mac version; the crates are now 0.2.0. On
