@@ -110,6 +110,7 @@ test("the case table: attribute names, and what checkPstat refuses", () => {
   assert.equal(attributeName("!!!"), "a");
   assert.equal(attributeName("x".repeat(70)), "x".repeat(64));
   assert.deepEqual(attributeNames(["Role", "role", "case name", "code_3_present", "ROLE"]), ["Role", "role_2", "case_name_2", "code_3_present_2", "ROLE_3"]);
+  assert.deepEqual(attributeNames(["Documents"]), ["Documents_2"]);
   assert.equal(attributeNames(["y".repeat(70), "y".repeat(80)])[1], `${"y".repeat(62)}_2`);
 
   const wrong = (change, changePart = () => {}) => {
@@ -120,9 +121,14 @@ test("the case table: attribute names, and what checkPstat refuses", () => {
     return messages(checkProject(p, { part: a }));
   };
   assert.match(wrong((p) => (p.dataset.columns[0].values = [1, 3, 2, 5])), /case-id order/);
-  assert.match(wrong((p) => (p.dataset.columns[6].values[0] = 0)), /code_12_present is 1 when code_12_count/);
-  assert.match(wrong((p) => (p.dataset.columns[7].values[3] = 0)), /empty together/);
-  assert.match(wrong((p) => (p.dataset.variables[7].label = "Barriers")), /followed by " \(excerpts\)"/);
+  // documents (revision 1.4): present, whole numbers, and 0 exactly where the code variables are empty.
+  assert.match(wrong((p) => { p.dataset.variables.splice(6, 1); p.dataset.columns.splice(6, 1); p.source.report.variables = 12; }), /after the attributes comes documents/);
+  assert.match(wrong((p) => (p.dataset.columns[6].values = [2, 1, 1.5, 0])), /documents is a whole number/);
+  assert.match(wrong((p) => (p.dataset.columns[6].values = [2, 0, 1, 0])), /empty exactly when documents is 0/);
+  assert.match(wrong(() => {}, (a) => delete a.documents_variable), /documents_variable is the id of documents/);
+  assert.match(wrong((p) => (p.dataset.columns[7].values[0] = 0)), /code_12_present is 1 when code_12_count/);
+  assert.match(wrong((p) => (p.dataset.columns[8].values[3] = 0)), /empty together/);
+  assert.match(wrong((p) => (p.dataset.variables[8].label = "Barriers")), /followed by " \(excerpts\)"/);
   assert.match(wrong((p) => (p.dataset.variables[3].name = "InterviewDate")), /the name made from "Interview date" is Interview_date/);
   assert.match(wrong((p) => (p.source.report.renamed = [])), /renamed lists \["Age group", "Age_group"\]/);
   assert.match(wrong((p) => (p.dataset.variables[5].measure = "ordinal")), /level ratio is scale/);
@@ -136,7 +142,7 @@ test("the case table: attribute names, and what checkPstat refuses", () => {
   const noNames = (p) => {
     p.dataset.variables.splice(1, 1);
     p.dataset.columns.splice(1, 1);
-    p.source.report.variables = 11;
+    p.source.report.variables = 12;
   };
   assert.equal(wrong(noNames, (a) => (a.case_name_variable = null)), "");
 });

@@ -121,6 +121,8 @@ export interface CaseTablePart {
   sub_codes_counted: boolean;
   case_id_variable: number;
   case_name_variable: number | null;
+  /** The id of `documents` (revision 1.4; absent in a table written before it). */
+  documents_variable?: number;
   attributes: Array<{ variable: number; attribute_id: number; name: string; level: "nominal" | "ordinal" | "interval" | "ratio" | "date" | "text" }>;
   codes: Array<{ code_id: number; path: string[]; kind: "code" | "theme"; present_variable: number; count_variable: number }>;
 }

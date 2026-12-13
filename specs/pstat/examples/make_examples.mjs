@@ -153,6 +153,7 @@ export const caseTable = () => {
   ATTRIBUTES.forEach((a, i) => variables.push(variable(3 + i, names[i], a.name, MEASURE[a.level])));
   variables[2].value_labels = [{ value: 1, label: "Under 40" }, { value: 2, label: "40 to 64" }, { value: 3, label: "65 and over" }];
   variables[2].missing_values = [9];
+  variables.push(variable(13, "documents", "Documents", "scale"));
   CODES.forEach((c, i) => {
     const path = c.path.join(" > ");
     variables.push(variable(7 + 2 * i, `code_${c.code_id}_present`, path, "nominal", { value_labels: [{ value: 0, label: "No" }, { value: 1, label: "Yes" }] }));
@@ -173,6 +174,7 @@ export const caseTable = () => {
         text(["2026-09-14", "2026-09-21", null, "2026-10-02"]),
         text(["Spouse", "Child", "Child", null]),
         numeric([12, 3.5, 6, 1]),
+        numeric([2, 1, 1, 0]),
         numeric([1, 1, 0, null]),
         numeric([3, 2, 0, null]),
         numeric([1, 0, 0, null]),
@@ -180,13 +182,13 @@ export const caseTable = () => {
         numeric([0, 1, 1, null]),
         numeric([0, 4, 1, null]),
       ],
-      next_id: 13,
+      next_id: 14,
     },
     source: {
       file_name: "Caregiver interviews case table",
       report: {
         rows: 4,
-        variables: 12,
+        variables: 13,
         renamed: ATTRIBUTES.map((a, i) => [a.name, names[i]]).filter(([a, b]) => a !== b),
         short_rows: 0,
         notes: ["2 retired codes are left out.", "Excerpt text is never written."],
@@ -206,6 +208,7 @@ export const caseTablePart = () => ({
   sub_codes_counted: true,
   case_id_variable: 1,
   case_name_variable: 2,
+  documents_variable: 13,
   attributes: ATTRIBUTES.map((a, i) => ({ variable: 3 + i, ...a })),
   codes: CODES.map((c, i) => ({ ...c, present_variable: 7 + 2 * i, count_variable: 8 + 2 * i })),
 });

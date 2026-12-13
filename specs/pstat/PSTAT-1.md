@@ -1,6 +1,6 @@
 # The .pstat project file, format 1
 
-**Spec revision 1.3, 2026-11-16. Status: locked.**
+**Spec revision 1.4, 2026-12-13. Status: locked.**
 
 A `.pstat` file is a PrismStatistics project: one dataset with its variables, labels and missing codes, where the data
 came from, and PrismStatistics's record of the analyses run on it and their results. PrismStatistics has written this
@@ -331,14 +331,18 @@ documents, and how often) can be analysed in PrismStatistics or matched with sur
      - **The label** is the attribute's name. **The name** is made from it: every run of characters other than ASCII
        letters, digits and `_` becomes one `_`; leading and trailing `_` are removed; an empty result becomes `a`, and
        one that does not start with a letter gets `a_` in front; it is cut to 64 characters. A name already used (ignoring
-       case), or one of the form `code_<n>_present` or `code_<n>_count`, gets `_2`, `_3` and so on, cut so the whole
-       stays within 64. Every name that differs from the attribute's name is listed in `source.report.renamed`.
+       case), `documents`, or one of the form `code_<n>_present` or `code_<n>_count`, gets `_2`, `_3` and so on, cut so
+       the whole stays within 64. Every name that differs from the attribute's name is listed in `source.report.renamed`.
      - **The measure**: PrismQDA's nominal and ordinal stay; interval and ratio are `scale`; date and text are
        `nominal`.
      - **The column** is numeric when every value is a number (a date or text attribute never is), otherwise text.
        Dates are written `YYYY-MM-DD`. Value labels are PrismQDA's, on a numeric column only. PrismQDA's missing
        codes for the attribute are its `missing_values`, and the cells keep the code. A case with no value is `null`.
-  4. For each active code, in the order of PrismQDA's code id, two variables:
+  4. `documents`: numeric, `scale`, label `Documents`, no value labels or missing codes: the number of documents the
+     case holds, directly or through units of a document (each document once), a whole number, 0 when none. It tells
+     a case with no document from one whose documents carry no code. (Added in revision 1.4; a table written before
+     it has no `documents`.)
+  5. For each active code, in the order of PrismQDA's code id, two variables:
      - `code_<id>_present`: numeric, `nominal`, value labels `0` `No` and `1` `Yes`, label the code's path in the
        codebook with ` > ` between the levels (`Barriers > Cost`): 1 when at least one excerpt in the case's documents
        is coded with it, otherwise 0.
@@ -346,7 +350,7 @@ documents, and how often) can be analysed in PrismStatistics or matched with sur
        so coded.
      - `<id>` is PrismQDA's code id, which a code keeps when it is renamed or moved, so the names never depend on a
        code's text.
-     - Both are `null` for a case that holds no document. Whether a code's sub-codes count with it is the same for
+     - Both are `null` for a case that holds no document, that is, exactly when `documents` is 0. Whether a code's sub-codes count with it is the same for
        every code and is said in the part.
 - `source.file_name` is the project's name followed by ` case table`. `source.report` has `rows` and `variables` as
   written, `renamed` as above, `short_rows: 0`, and `notes` saying what was left out (retired and merged codes, and
@@ -365,6 +369,7 @@ documents, and how often) can be analysed in PrismStatistics or matched with sur
   "sub_codes_counted": true,
   "case_id_variable": 1,
   "case_name_variable": 2,
+  "documents_variable": 13,
   "attributes": [{ "variable": 3, "attribute_id": 4, "name": "Age group", "level": "ordinal" }],
   "codes": [{ "code_id": 12, "path": ["Barriers", "Cost"], "kind": "code", "present_variable": 4, "count_variable": 5 }]
 }
@@ -378,6 +383,7 @@ documents, and how often) can be analysed in PrismStatistics or matched with sur
 | `sub_codes_counted` | boolean | `true` when an excerpt coded with a sub-code also counts for every code above it. |
 | `case_id_variable` | integer | The `id` of `case_id`. |
 | `case_name_variable` | integer or null | The `id` of `case_name`; `null` when names were left out. |
+| `documents_variable` | integer | The `id` of `documents` (revision 1.4; absent in a table written before it). |
 | `attributes` | array | One per attribute variable, in order: `variable` (its `id`), `attribute_id` (PrismQDA's), `name` (the attribute's name) and `level` (PrismQDA's: `nominal`, `ordinal`, `interval`, `ratio`, `date` or `text`). |
 | `codes` | array | One per code written, in order: `code_id`, `path` (the names from the top level down), `kind` (`code` or `theme`), `present_variable` and `count_variable` (the `id`s). |
 
@@ -459,6 +465,11 @@ PrismStatistics's message for a newer file names the program that wrote it ("Thi
 
 ## 10. Changes
 
+- **1.4 (2026-12-13).** Profile 7.3 gains `documents`, after the attributes, and the part's `documents_variable`: how
+  many documents each case holds, so a reader can tell a case with no document from one whose documents carry no
+  code (PrismStatistics' request R13). An attribute can no longer be named `documents`; it becomes `documents_2`. A
+  reader opens a case table written before 1.4 as before: no `documents`, and every code variable `null` for a case
+  with no document. `checkPstat` (the writer's check) now asks for `documents`.
 - **1.3 (2026-11-16).** Two gaps in profile 2 settled, and how answers are counted. A reader opens a file written
   under 1.2 as before; a writer writes the two cases below differently, and `checkPstat` (the writer's check) now
   refuses an answer variable for a question of type `other`.

@@ -361,7 +361,7 @@ export function attributeNames(names, taken = ["case_id", "case_name"]) {
   return names.map((name) => {
     const base = attributeName(name);
     let out = base;
-    for (let k = 2; used.has(out.toLowerCase()) || CODE_NAME.test(out); k++) out = `${base.slice(0, 64 - String(k).length - 1)}_${k}`;
+    for (let k = 2; used.has(out.toLowerCase()) || out.toLowerCase() === "documents" || CODE_NAME.test(out); k++) out = `${base.slice(0, 64 - String(k).length - 1)}_${k}`;
     used.add(out.toLowerCase());
     return out;
   });
@@ -391,7 +391,17 @@ function caseTable(w) {
     n = 2;
   }
   const attributes = [];
-  while (n < vars.length && !CODE_NAME.test(vars[n].name)) attributes.push(n++);
+  while (n < vars.length && !CODE_NAME.test(vars[n].name) && vars[n].name !== "documents") attributes.push(n++);
+  // documents (revision 1.4): how many documents each case holds; the code variables are empty exactly when it is 0.
+  let docs = null;
+  if (vars[n]?.name !== "documents") add(at(n), "after the attributes comes documents, the number of documents each case holds");
+  else {
+    docs = n;
+    const v = vars[n];
+    if (v.measure !== "scale" || v.label !== "Documents" || cols[n].type !== "numeric" || v.value_labels.length > 0) add(at(n), 'documents is numeric, scale, labelled "Documents", with no value labels');
+    cols[n].values.forEach((x, r) => !isInt(x) && add(`$.dataset.columns[${n}].values[${r}]`, "documents is a whole number from 0"));
+    n++;
+  }
   const codes = [];
   for (; n < vars.length; n += 2) {
     const m = CODE_NAME.exec(vars[n].name);
@@ -415,6 +425,7 @@ function caseTable(w) {
       const p = cols[n].values[r];
       const c = cols[n + 1].values[r];
       if ((p === null) !== (c === null)) add(`$.dataset.columns[${n}].values[${r}]`, `${present.name} and ${count.name} are empty together (a case with no document)`);
+      else if (docs !== null && isInt(cols[docs].values[r]) && (p === null) !== (cols[docs].values[r] === 0)) add(`$.dataset.columns[${n}].values[${r}]`, `${present.name} and ${count.name} are empty exactly when documents is 0`);
       else if (p !== null && (!isInt(c) || p !== (c > 0 ? 1 : 0))) add(`$.dataset.columns[${n}].values[${r}]`, `${present.name} is 1 when ${count.name} (a whole number) is above 0, otherwise 0`);
     }
     codes.push({ id, n, present, count });
@@ -448,6 +459,7 @@ function caseTable(w) {
   if (typeof part.sub_codes_counted !== "boolean") addPart("$.sub_codes_counted", "sub_codes_counted is true or false");
   if (part.case_id_variable !== vars[0].id) addPart("$.case_id_variable", `case_id_variable is the id of case_id (${vars[0].id})`);
   if (part.case_name_variable !== (nameVar ? nameVar.id : null)) addPart("$.case_name_variable", nameVar ? `case_name_variable is the id of case_name (${nameVar.id})` : "case_name_variable is null: the file has no case_name");
+  if (part.documents_variable !== vars[docs].id) addPart("$.documents_variable", `documents_variable is the id of documents (${vars[docs].id})`);
   if (!Array.isArray(part.attributes) || part.attributes.length !== attributes.length) addPart("$.attributes", `attributes has one entry per attribute variable (${attributes.length})`);
   else {
     const made = attributeNames(part.attributes.map((a) => (isObject(a) ? String(a.name) : "")), nameVar ? ["case_id", "case_name"] : ["case_id"]);
