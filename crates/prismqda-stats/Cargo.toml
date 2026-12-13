@@ -1,6 +1,6 @@
 [package]
 name = "prismqda-stats"
-version = "1.0.0"
+version = "1.1.0"
 description = "The statistics PrismQDA and PrismStatistics report, written from published definitions and checked against R."
 edition = "2021"
 rust-version = "1.92"

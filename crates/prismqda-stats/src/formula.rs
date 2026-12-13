@@ -7,7 +7,7 @@
 //! backticks, as in R: `` `Stat age` * 2 ``. Functions that work across several variables of one case (R's `rowMeans` and
 //! its kin) are `rowmean`, `rowsum`, `rowmin`, `rowmax`, and `nmiss`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a formula works on and gives: a number, a truth value, a text, or nothing (missing).
 #[derive(Debug, Clone, PartialEq)]
@@ -392,6 +392,8 @@ const FUNCTIONS: &[(&str, Option<(usize, usize)>)] = &[
     ("sqrt", Some((1, 1))),
     ("exp", Some((1, 1))),
     ("log", Some((1, 2))),
+    // ln(x) is log(x): the name spreadsheets and other statistics programs use for the natural logarithm.
+    ("ln", Some((1, 1))),
     ("log2", Some((1, 1))),
     ("log10", Some((1, 1))),
     ("sin", Some((1, 1))),
@@ -411,6 +413,9 @@ const FUNCTIONS: &[(&str, Option<(usize, usize)>)] = &[
     ("rowmin", None),
     ("rowmax", None),
     ("nmiss", None),
+    // Over all the cases (in `evaluate_columns` only): the mean of a variable, and its mean within each group.
+    ("mean", Some((1, 1))),
+    ("groupmean", Some((2, 2))),
     ("c", None),
 ];
 
@@ -684,6 +689,7 @@ fn call(name: &str, args: &[Expr], at: usize, get: &dyn Fn(&str) -> Option<Value
         "abs" => one(&f64::abs),
         "sqrt" => one(&f64::sqrt),
         "exp" => one(&f64::exp),
+        "ln" => one(&f64::ln),
         "log2" => one(&f64::log2),
         "log10" => one(&f64::log10),
         "sin" => one(&f64::sin),
@@ -755,7 +761,30 @@ fn call(name: &str, args: &[Expr], at: usize, get: &dyn Fn(&str) -> Option<Value
             }))
         }
         "c" => err("c(...) is only for listing the values after %in%", Some(at)),
+        "mean" | "groupmean" => err(format!("{name} works over all the cases, so it can't be worked out for one case alone"), Some(at)),
         _ => err(format!("there is no function named {name}"), Some(at)),
+    }
+}
+
+/// The name a column of whole-column results goes by while a formula is worked out; no variable can have it.
+fn lifted_name(i: usize) -> String {
+    format!("\u{1}{i}")
+}
+
+/// The formula with each mean(...) and groupmean(...) replaced by a variable holding its values, innermost first, and the
+/// calls replaced.
+fn lift(e: &Expr, out: &mut Vec<(String, Vec<Expr>, usize)>) -> Expr {
+    match e {
+        Expr::Call(name, args, at) if name == "mean" || name == "groupmean" => {
+            let args: Vec<Expr> = args.iter().map(|a| lift(a, out)).collect();
+            out.push((name.clone(), args, *at));
+            Expr::Var(lifted_name(out.len() - 1), *at)
+        }
+        Expr::Call(name, args, at) => Expr::Call(name.clone(), args.iter().map(|a| lift(a, out)).collect(), *at),
+        Expr::Unary(op, a) => Expr::Unary(op, Box::new(lift(a, out))),
+        Expr::Binary(op, a, b) => Expr::Binary(op, Box::new(lift(a, out)), Box::new(lift(b, out))),
+        Expr::Special(op, a, b) => Expr::Special(op.clone(), Box::new(lift(a, out)), Box::new(lift(b, out))),
+        other => other.clone(),
     }
 }
 
@@ -769,11 +798,51 @@ pub fn evaluate_columns(formula: &Formula, names: &[String], columns: &[Vec<Valu
             return err(format!("there is no variable named {used}"), at);
         }
     }
+    // mean(x) and groupmean(x, g) need every case: work them out first, as extra columns the formula then reads.
+    let mut calls = Vec::new();
+    let expr = lift(&formula.expr, &mut calls);
+    let mut names: Vec<String> = names.to_vec();
+    let mut columns: Vec<Vec<Value>> = columns.to_vec();
+    for (k, (name, args, at)) in calls.into_iter().enumerate() {
+        let per_case = |arg: &Expr| -> Result<Vec<Value>, FormulaError> {
+            (0..n).map(|row| eval(arg, &|v: &str| names.iter().position(|n| n == v).map(|i| columns[i][row].clone()))).collect()
+        };
+        let x: Vec<Option<f64>> = per_case(&args[0])?.iter().map(|v| num_of(v, &format!("a value given to {name}"), at).map(|x| x.filter(|x| !x.is_nan()))).collect::<Result<_, _>>()?;
+        let mean_of = |xs: &mut dyn Iterator<Item = f64>| -> Value {
+            let (mut s, mut k) = (0.0, 0usize);
+            for v in xs {
+                s += v;
+                k += 1;
+            }
+            if k == 0 { Value::Na } else { Value::Num(s / k as f64) }
+        };
+        let col = if name == "mean" {
+            let m = mean_of(&mut x.iter().flatten().copied());
+            vec![m; n]
+        } else {
+            // A case's group is its value of the second variable; a case with no group has no group mean.
+            let g: Vec<Option<String>> = per_case(&args[1])?.iter().map(|v| match v {
+                Value::Num(x) if x.is_nan() => None,
+                v => text_of(v),
+            }).collect();
+            let mut means: BTreeMap<&str, Value> = BTreeMap::new();
+            for key in g.iter().flatten() {
+                if !means.contains_key(key.as_str()) {
+                    let m = mean_of(&mut x.iter().zip(&g).filter(|(_, k)| k.as_deref() == Some(key.as_str())).filter_map(|(v, _)| *v));
+                    means.insert(key.as_str(), m);
+                }
+            }
+            g.iter().map(|k| k.as_deref().and_then(|k| means.get(k).cloned()).unwrap_or(Value::Na)).collect()
+        };
+        names.push(lifted_name(k));
+        columns.push(col);
+    }
+    let lifted = Formula { expr };
     let mut out = Vec::with_capacity(n);
     #[allow(clippy::needless_range_loop)] // a case is the same place in every column
     for row in 0..n {
         let get = |name: &str| names.iter().position(|n| n == name).map(|i| columns[i][row].clone());
-        out.push(formula.eval(&get)?);
+        out.push(lifted.eval(&get)?);
     }
     Ok(out)
 }

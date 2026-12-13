@@ -159,3 +159,45 @@ fn the_variables_of_a_formula_are_listed_once_in_order() {
     assert_eq!(parse("`Stat age` + ifelse(g == \"A\", 1, 0)").unwrap().variables(), ["Stat age", "g"]);
     assert!(parse("1 + 2 * pi").unwrap().variables().is_empty());
 }
+
+/// ln is not R's; it is log with one value, so it is checked against log on the same data.
+#[test]
+fn ln_is_the_natural_logarithm() {
+    let (names, cols) = columns();
+    for (a, b) in [("ln(a)", "log(a)"), ("ln(abs(b) + 1)", "log(abs(b) + 1)"), ("ln(exp(c))", "c")] {
+        let x = evaluate_columns(&parse(a).unwrap(), &names, &cols).unwrap();
+        let y = evaluate_columns(&parse(b).unwrap(), &names, &cols).unwrap();
+        assert_eq!(x.len(), y.len());
+        for (i, (u, v)) in x.iter().zip(&y).enumerate() {
+            match (u, v) {
+                (Value::Num(u), Value::Num(v)) if u.is_finite() && v.is_finite() => assert!((u - v).abs() <= 1e-12 * v.abs().max(1.0), "{a}, case {i}: {u} vs {v}"),
+                (Value::Num(u), Value::Num(v)) => assert!(!u.is_finite() && !v.is_finite(), "{a}, case {i}"),
+                _ => assert_eq!(u, v, "{a}, case {i}"),
+            }
+        }
+    }
+    assert!(parse("ln(a, 2)").is_err());
+}
+
+/// mean(x) and groupmean(x, g) work over every case: R's mean(x, na.rm = TRUE) and ave(x, g, FUN = mean, na.rm = TRUE),
+/// except that a case with no group has no group mean (ave would give it its own value).
+#[test]
+fn whole_column_means() {
+    let names = vec!["x".to_string(), "g".to_string(), "s".to_string()];
+    let num = |v: Option<f64>| v.map_or(Value::Na, Value::Num);
+    let x: Vec<Value> = [Some(2.0), Some(4.0), None, Some(7.0), Some(1.0), Some(10.0)].into_iter().map(num).collect();
+    let g: Vec<Value> = [Some(1.0), Some(1.0), Some(2.0), Some(2.0), None, Some(2.0)].into_iter().map(num).collect();
+    let s: Vec<Value> = ["a", "a", "b", "b", "b", "a"].iter().map(|t| Value::Text(t.to_string())).collect();
+    let cols = vec![x, g, s];
+    let run = |t: &str| evaluate_columns(&parse(t).unwrap(), &names, &cols).unwrap();
+    assert_eq!(run("mean(x)"), vec![Value::Num(4.8); 6]);
+    assert_eq!(run("groupmean(x, g)"), [Some(3.0), Some(3.0), Some(8.5), Some(8.5), None, Some(8.5)].into_iter().map(num).collect::<Vec<_>>());
+    // Group-mean centering, a text grouping, and a mean of a mean.
+    assert_eq!(run("x - groupmean(x, g)"), [Some(-1.0), Some(1.0), None, Some(-1.5), None, Some(1.5)].into_iter().map(num).collect::<Vec<_>>());
+    assert_eq!(run("groupmean(x, s)"), [Some(16.0 / 3.0), Some(16.0 / 3.0), Some(4.0), Some(4.0), Some(4.0), Some(16.0 / 3.0)].into_iter().map(num).collect::<Vec<_>>());
+    assert_eq!(run("mean(groupmean(x, g))"), vec![Value::Num((3.0 + 3.0 + 8.5 + 8.5 + 8.5) / 5.0); 6]);
+    // One case alone can't give a whole-column mean.
+    let f = parse("mean(x)").unwrap();
+    assert!(f.eval(&|_| Some(Value::Num(1.0))).unwrap_err().message.contains("over all the cases"));
+    assert!(parse("mean(x, g)").is_err());
+}
