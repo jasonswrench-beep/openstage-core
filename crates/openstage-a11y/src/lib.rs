@@ -20,7 +20,10 @@ mod ooxml;
 pub mod paths;
 pub mod report;
 pub mod settings;
+mod slides;
+mod text;
 mod vtt;
+mod web;
 mod word;
 pub mod zip;
 

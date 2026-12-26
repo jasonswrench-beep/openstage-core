@@ -1,0 +1,37 @@
+{
+  "id": "html-page-settings",
+  "about": "A folder of pages: zoom turned off, zoom stopped at 1.5 times, zoom stopped at 4 times (needs review) and at 5 times (fine), and pages of 3,000 words (fine) and 3,001.",
+  "input": "site",
+  "kind": "site",
+  "files": 6,
+  "findings": [
+    {
+      "rule": "zoom-blocked",
+      "status": "fail",
+      "key": "zoom-blocked a-off.html#id=view"
+    },
+    {
+      "rule": "zoom-blocked",
+      "status": "fail",
+      "key": "zoom-blocked b-low.html#id=view"
+    },
+    {
+      "rule": "zoom-blocked",
+      "status": "needs-review",
+      "key": "zoom-blocked c-four.html#id=view",
+      "variant": "limited",
+      "params": {
+        "scale": "4"
+      }
+    },
+    {
+      "rule": "page-long",
+      "status": "needs-review",
+      "key": "page-long f-3001.html#html/body",
+      "params": {
+        "words": "3001"
+      }
+    }
+  ],
+  "rules": {}
+}

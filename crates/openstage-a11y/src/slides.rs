@@ -1,0 +1,538 @@
+//! How a slide's text looks, and the checks of slides that need it (A11Y-1 section 6.4): colours and sizes written on
+//! the slide or taken from its layout, its master and the theme, and what lies behind the text.
+
+use crate::contrast::{hex, minimum_words, ratio_words, text_contrast, Rgb, Weight};
+use crate::dom::{squash, Dom};
+use crate::ooxml::{ooxml_hex, rel_target, xml};
+use crate::paths::dir;
+use crate::report::{Collector, Finding, Status, Where};
+use crate::text::{other_language, short, typed_lists, SMALL_POINTS};
+use crate::zip::Zip;
+use std::collections::BTreeMap;
+
+fn child(d: &Dom, n: usize, name: &str) -> Option<usize> {
+    d.element_children(n).find(|&x| d.local(x) == Some(name))
+}
+
+/// A part of the file and the parts it is built on.
+struct Part {
+    d: Dom,
+}
+
+/// A slide's layout, master and theme.
+#[derive(Default)]
+pub(crate) struct Look {
+    layout: Option<Part>,
+    master: Option<Part>,
+    theme: Option<Part>,
+    defaults: Option<Part>,
+    colours: BTreeMap<String, Rgb>,
+}
+
+fn rels_of(path: &str) -> String {
+    format!("{}/_rels/{}.rels", dir(path), path.rsplit('/').next().unwrap_or(path))
+}
+
+impl Look {
+    pub(crate) fn of(zip: &Zip, slide: &str, presentation: &str) -> Look {
+        let next = |path: &str, kind: &str| rel_target(zip, &rels_of(path), &dir(path), kind);
+        let part = |path: &Option<String>| path.as_ref().and_then(|p| xml(zip, p)).map(|d| Part { d });
+        let layout = next(slide, "/slideLayout");
+        let master = layout.as_ref().and_then(|l| next(l, "/slideMaster"));
+        let theme = master.as_ref().and_then(|m| next(m, "/theme"));
+        let mut look = Look { layout: part(&layout), master: part(&master), theme: part(&theme), defaults: part(&Some(presentation.to_string())), colours: BTreeMap::new() };
+        if let Some(t) = &look.theme {
+            let d = &t.d;
+            if let Some(scheme) = d.find("a:clrscheme") {
+                for x in d.element_children(scheme) {
+                    let rgb = d.element_children(x).next().and_then(|v| match d.local(v) {
+                        Some("srgbclr") => d.attr(v, "val").and_then(ooxml_hex),
+                        Some("sysclr") => d.attr(v, "lastclr").and_then(ooxml_hex),
+                        _ => None,
+                    });
+                    if let (Some(name), Some(rgb)) = (d.local(x), rgb) {
+                        look.colours.insert(name.to_string(), rgb);
+                    }
+                }
+            }
+        }
+        look
+    }
+
+    /// The names a slide uses (`tx1`, `bg1`) as the theme's (`dk1`, `lt1`), by the slide's own map or its master's.
+    fn theme_name(&self, slide: &Dom, name: &str) -> String {
+        let name = name.to_ascii_lowercase();
+        let own = slide.find("a:overrideclrmapping").and_then(|m| slide.attr(m, &name));
+        let from_master = || self.master.as_ref().and_then(|m| m.d.find("p:clrmap").and_then(|n| m.d.attr(n, &name)));
+        own.or_else(from_master).map(str::to_ascii_lowercase).unwrap_or_else(|| {
+            match name.as_str() {
+                "tx1" => "dk1",
+                "bg1" => "lt1",
+                "tx2" => "dk2",
+                "bg2" => "lt2",
+                n => n,
+            }
+            .to_string()
+        })
+    }
+
+    /// The colour an element such as `a:srgbClr` or `a:schemeClr` stands for; `ph` is what `phClr` means here. `None` when
+    /// it cannot be worked out, or can be seen through.
+    fn colour(&self, slide: &Dom, d: &Dom, n: usize, ph: Option<Rgb>) -> Option<Rgb> {
+        let val = d.attr(n, "val").unwrap_or("");
+        let mut rgb = match d.local(n)? {
+            "srgbclr" => ooxml_hex(val)?,
+            "sysclr" => d.attr(n, "lastclr").and_then(ooxml_hex)?,
+            "schemeclr" if val.eq_ignore_ascii_case("phClr") => ph?,
+            "schemeclr" => *self.colours.get(&self.theme_name(slide, val))?,
+            "prstclr" => match val {
+                "black" => [0, 0, 0],
+                "white" => [255, 255, 255],
+                _ => return None,
+            },
+            _ => return None,
+        };
+        for m in d.element_children(n) {
+            let v = d.attr(m, "val").and_then(|v| v.parse::<f64>().ok()).unwrap_or(100_000.0) / 100_000.0;
+            match d.local(m) {
+                Some("lummod") => rgb = lightness(rgb, |l| l * v),
+                Some("lumoff") => rgb = lightness(rgb, |l| l + v),
+                Some("shade") => rgb = linear(rgb, |x| x * v),
+                Some("tint") => rgb = linear(rgb, |x| x * v + 1.0 - v),
+                Some("alpha") if v >= 1.0 => {}
+                Some("satmod" | "satoff") => {}
+                _ => return None,
+            }
+        }
+        Some(rgb)
+    }
+
+    /// What a shape or a background is filled with, by the fill element in `pr`.
+    fn fill(&self, slide: &Dom, d: &Dom, pr: usize, ph: Option<Rgb>) -> Fill {
+        for x in d.element_children(pr) {
+            match d.local(x) {
+                Some("solidfill") => return d.element_children(x).next().and_then(|v| self.colour(slide, d, v, ph)).map_or(Fill::Unknown, Fill::Colour),
+                Some("nofill") => return Fill::None,
+                Some("gradfill" | "blipfill" | "pattfill" | "grpfill") => return Fill::Unknown,
+                _ => {}
+            }
+        }
+        Fill::Unset
+    }
+
+    /// The theme's `index`th fill of a list (`a:fillstylelst`, `a:bgfillstylelst`), in the colour that goes with it.
+    fn theme_fill(&self, slide: &Dom, list: &str, index: usize, ph: Option<Rgb>) -> Fill {
+        let Some(t) = &self.theme else { return Fill::Unknown };
+        let Some(style) = t.d.find(list).and_then(|l| t.d.element_children(l).nth(index)) else { return Fill::Unknown };
+        if t.d.local(style) != Some("solidfill") {
+            return Fill::Unknown;
+        }
+        t.d.element_children(style).next().and_then(|v| self.colour(slide, &t.d, v, ph)).map_or(Fill::Unknown, Fill::Colour)
+    }
+
+    fn background(&self, slide: &Dom) -> Fill {
+        let layers = [Some(slide), self.layout.as_ref().map(|p| &p.d), self.master.as_ref().map(|p| &p.d)];
+        for d in layers.into_iter().flatten() {
+            let Some(bg) = d.find("p:bg") else { continue };
+            if let Some(pr) = child(d, bg, "bgpr") {
+                return self.fill(slide, d, pr, None);
+            }
+            if let Some(r) = child(d, bg, "bgref") {
+                let ph = d.element_children(r).next().and_then(|v| self.colour(slide, d, v, None));
+                let index = d.attr(r, "idx").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                return if index > 1000 { self.theme_fill(slide, "a:bgfillstylelst", index - 1001, ph) } else { Fill::Unknown };
+            }
+        }
+        Fill::Unset
+    }
+
+    /// The same placeholder on the layout and on the master, nearest first.
+    fn placeholders(&self, slide: &Dom, sp: usize) -> Vec<(&Dom, usize)> {
+        let Some(ph) = slide.find_in(sp, "p:ph") else { return Vec::new() };
+        let kind = |d: &Dom, p: usize| match d.attr(p, "type").unwrap_or("obj") {
+            "ctrTitle" => "title".to_string(),
+            "subTitle" | "obj" => "body".to_string(),
+            k => k.to_string(),
+        };
+        let (index, mut wanted) = (slide.attr(ph, "idx"), kind(slide, ph));
+        let mut out = Vec::new();
+        for (part, by_index) in [(&self.layout, true), (&self.master, false)] {
+            let Some(part) = part else { continue };
+            let d = &part.d;
+            let all: Vec<(usize, usize)> = d.find_all("p:sp").into_iter().filter_map(|s| d.find_in(s, "p:ph").map(|p| (s, p))).collect();
+            let hit = all.iter().find(|(_, p)| by_index && index.is_some() && d.attr(*p, "idx") == index).or_else(|| all.iter().find(|(_, p)| kind(d, *p) == wanted));
+            if let Some(&(s, p)) = hit {
+                wanted = kind(d, p);
+                out.push((d, s));
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fill {
+    Colour(Rgb),
+    /// Nothing: what is behind shows.
+    None,
+    /// Not said here; what this is built on may say.
+    Unset,
+    /// A picture, a gradient, or a colour that cannot be worked out.
+    Unknown,
+}
+
+fn linear(rgb: Rgb, f: impl Fn(f64) -> f64) -> Rgb {
+    rgb.map(|v| {
+        let s = v as f64 / 255.0;
+        let l = f(if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }).clamp(0.0, 1.0);
+        ((if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+    })
+}
+
+/// Changes a colour's lightness (in hue, saturation and lightness), as `lumMod` and `lumOff` do.
+fn lightness(rgb: Rgb, f: impl Fn(f64) -> f64) -> Rgb {
+    let [r, g, b] = rgb.map(|v| v as f64 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let (l, spread) = ((max + min) / 2.0, max - min);
+    let s = if spread == 0.0 { 0.0 } else { spread / (1.0 - (2.0 * l - 1.0).abs()) };
+    let h = if spread == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / spread).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / spread + 2.0
+    } else {
+        (r - g) / spread + 4.0
+    };
+    let l = f(l).clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [r, g, b].map(|v| ((v + m) * 255.0).round() as u8)
+}
+
+/// Left, top, right and bottom, in the slide's units.
+type Rect = [f64; 4];
+
+fn rect(d: &Dom, n: usize) -> Option<Rect> {
+    let pr = ["sppr", "grpsppr"].iter().find_map(|p| child(d, n, p))?;
+    let x = child(d, pr, "xfrm")?;
+    let num = |e: usize, a: &str| d.attr(e, a).and_then(|v| v.parse::<f64>().ok());
+    let (off, ext) = (child(d, x, "off")?, child(d, x, "ext")?);
+    let (l, t) = (num(off, "x")?, num(off, "y")?);
+    Some([l, t, l + num(ext, "cx")?, t + num(ext, "cy")?])
+}
+
+/// Where a shape is on the slide, with the groups it is in worked through: a group has its own measure inside.
+fn placed(d: &Dom, n: usize) -> Option<Rect> {
+    let mut r = rect(d, n)?;
+    for g in d.ancestors(n).filter(|&a| d.is(a, "p:grpsp")) {
+        let Some(outer) = rect(d, g) else { continue };
+        let xfrm = child(d, g, "grpsppr").and_then(|p| child(d, p, "xfrm"))?;
+        let num = |e: &str, a: &str| child(d, xfrm, e).and_then(|e| d.attr(e, a)).and_then(|v| v.parse::<f64>().ok());
+        let (x, y, w, h) = (num("choff", "x")?, num("choff", "y")?, num("chext", "cx")?, num("chext", "cy")?);
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let (sx, sy) = ((outer[2] - outer[0]) / w, (outer[3] - outer[1]) / h);
+        r = [outer[0] + (r[0] - x) * sx, outer[1] + (r[1] - y) * sy, outer[0] + (r[2] - x) * sx, outer[1] + (r[3] - y) * sy];
+    }
+    Some(r)
+}
+
+/// Whether a shape fills its whole frame: a rectangle that is not turned.
+fn fills_frame(d: &Dom, n: usize) -> bool {
+    let Some(pr) = child(d, n, "sppr") else { return true };
+    let turned = child(d, pr, "xfrm").and_then(|x| d.attr(x, "rot")).map_or(false, |v| v != "0");
+    let shape = child(d, pr, "prstgeom").and_then(|g| d.attr(g, "prst")).unwrap_or("rect");
+    !turned && shape == "rect" && child(d, pr, "custgeom").is_none()
+}
+
+fn meets(a: Rect, b: Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+fn holds(a: Rect, b: Rect) -> bool {
+    a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
+}
+
+/// Whether a node is in the copy kept for older programs, or in a group whose own description covers it.
+pub(crate) fn passed_over(d: &Dom, n: usize) -> bool {
+    d.has_ancestor(n, "mc:fallback") || d.ancestors(n).filter(|&a| d.is(a, "p:grpsp")).any(|g| child(d, g, "nvgrpsppr").and_then(|x| child(d, x, "cnvpr")).map_or(false, |p| described(d, p)))
+}
+
+fn described(d: &Dom, pr: usize) -> bool {
+    !d.attr(pr, "descr").unwrap_or("").trim().is_empty() || d.descendants(pr).into_iter().any(|e| d.local(e) == Some("decorative") && matches!(d.attr(e, "val"), Some("1" | "true")))
+}
+
+/// A slide's title, when it has one with words.
+pub(crate) fn title(d: &Dom) -> Option<String> {
+    d.find_all("p:sp").into_iter().find_map(|sp| {
+        let ph = d.find_in(sp, "p:ph")?;
+        let text = squash(&d.find_all_in(sp, "a:t").into_iter().map(|t| d.text_raw(t)).collect::<String>());
+        (matches!(d.attr(ph, "type"), Some("title" | "ctrTitle")) && !text.is_empty()).then_some(text)
+    })
+}
+
+pub(crate) struct Slide<'a> {
+    pub d: &'a Dom,
+    pub path: &'a str,
+    pub number: u32,
+}
+
+/// What the check of a whole presentation gathers from its slides.
+#[derive(Default)]
+pub(crate) struct Deck {
+    titles: BTreeMap<String, u32>,
+    /// The text in each run's language.
+    text: BTreeMap<String, String>,
+    unknown_colours: bool,
+    other_text: bool,
+}
+
+impl Slide<'_> {
+    fn at(&self, holder: Option<usize>) -> Where {
+        let id = holder.and_then(|h| self.d.find_in(h, "p:cnvpr")).and_then(|p| self.d.attr(p, "id")).map(str::to_string);
+        Where { file: Some(self.path.to_string()), slide: Some(self.number), id, ..Where::default() }
+    }
+
+    pub(crate) fn check(&self, look: &Look, deck: &mut Deck, c: &mut Collector) {
+        let d = self.d;
+        if let Some(t) = title(d) {
+            c.check("slide-title-same");
+            let first = *deck.titles.entry(t.to_lowercase()).or_insert(self.number);
+            if first != self.number {
+                c.found(Finding::new("slide-title-same", Status::NeedsReview, None, self.at(None), &[("slide", self.number.to_string()), ("first", first.to_string()), ("title", t)]));
+            }
+        }
+        c.check("slide-transition");
+        if let Some(t) = d.find("p:transition") {
+            let timed = d.attr(t, "advtm").and_then(|v| v.parse::<f64>().ok());
+            let effect = d.element_children(t).any(|x| !matches!(d.local(x), Some("sndac" | "extlst")));
+            let slide = ("slide", self.number.to_string());
+            if let Some(ms) = timed {
+                c.found(Finding::new("slide-transition", Status::NeedsReview, Some("timed"), self.at(None), &[slide, ("seconds", format!("{}", ms / 1000.0))]));
+            } else if effect {
+                c.found(Finding::new("slide-transition", Status::NeedsReview, None, self.at(None), &[slide]));
+            }
+        }
+        for t in d.find_all("a:tbl") {
+            c.check("table-merged");
+            let merged = d.find_all_in(t, "a:tc").into_iter().any(|x| ["gridspan", "rowspan", "hmerge", "vmerge"].iter().any(|a| d.attr(x, a).map_or(false, |v| !matches!(v, "0" | "1" | "false") || (a.ends_with("merge") && v == "1"))));
+            if merged {
+                c.found(Finding::new("table-merged", Status::NeedsReview, None, self.at(d.ancestors(t).find(|&a| d.is(a, "p:graphicframe"))), &[]));
+            }
+        }
+        deck.other_text |= d.find_all("p:graphicframe").into_iter().any(|g| !passed_over(d, g));
+        for r in d.find_all("a:r") {
+            let lang = child(d, r, "rpr").and_then(|p| d.attr(p, "lang")).unwrap_or("").to_string();
+            let text = deck.text.entry(lang).or_default();
+            text.extend(d.find_all_in(r, "a:t").into_iter().map(|t| d.text_raw(t)));
+            text.push(' ');
+        }
+        // Shapes in the order they are drawn, each over the ones before it.
+        let mut under: Vec<(Rect, Fill)> = Vec::new();
+        let shows = |p: &Dom| p.element_children(p.root()).next().and_then(|e| p.attr(e, "showmastersp")).map_or(true, |v| v != "0" && v != "false");
+        let layout = look.layout.as_ref().filter(|_| shows(d));
+        let master = look.master.as_ref().filter(|_| shows(d) && layout.map_or(true, |l| shows(&l.d)));
+        // A shape that is not a plain rectangle leaves part of its frame open, so what is behind its words is not sure.
+        let covers = |q: &Dom, x: usize, fill: Fill| match fill {
+            Fill::Colour(_) if !fills_frame(q, x) => Fill::Unknown,
+            f => f,
+        };
+        for part in [master, layout].into_iter().flatten() {
+            let p = &part.d;
+            for x in p.elements() {
+                if matches!(p.name(x), Some("p:sp" | "p:pic")) && p.find_in(x, "p:ph").is_none() {
+                    if let Some(r) = placed(p, x) {
+                        let fill = if p.is(x, "p:pic") { Fill::Unknown } else { self.shape_fill(look, p, x) };
+                        under.push((r, covers(p, x, fill)));
+                    }
+                }
+            }
+        }
+        for x in d.elements() {
+            if !matches!(d.name(x), Some("p:sp" | "p:pic" | "p:graphicframe")) || d.has_ancestor(x, "mc:fallback") {
+                continue;
+            }
+            let place = placed(d, x).or_else(|| look.placeholders(d, x).into_iter().find_map(|(p, s)| rect(p, s)));
+            let fill = if d.is(x, "p:sp") { self.shape_fill(look, d, x) } else { Fill::Unknown };
+            if d.is(x, "p:sp") {
+                let behind = match fill {
+                    Fill::Colour(rgb) => Some(rgb),
+                    Fill::Unknown => None,
+                    _ => place.and_then(|p| match under.iter().rev().find(|(r, f)| meets(*r, p) && !matches!(f, Fill::None | Fill::Unset)) {
+                        Some((r, Fill::Colour(rgb))) if holds(*r, p) => Some(*rgb),
+                        Some(_) => None,
+                        None => match look.background(d) {
+                            Fill::Colour(rgb) => Some(rgb),
+                            _ => None,
+                        },
+                    }),
+                };
+                self.text(look, x, behind, deck, c);
+            }
+            if let Some(p) = place {
+                under.push((p, covers(d, x, fill)));
+            }
+        }
+    }
+
+    fn shape_fill(&self, look: &Look, d: &Dom, sp: usize) -> Fill {
+        let own = child(d, sp, "sppr").map_or(Fill::Unset, |p| look.fill(self.d, d, p, None));
+        if own != Fill::Unset {
+            return own;
+        }
+        if std::ptr::eq(d, self.d) {
+            for (p, s) in look.placeholders(d, sp) {
+                let f = child(p, s, "sppr").map_or(Fill::Unset, |x| look.fill(self.d, p, x, None));
+                if f != Fill::Unset {
+                    return f;
+                }
+            }
+        }
+        let Some(r) = child(d, sp, "style").and_then(|s| child(d, s, "fillref")) else { return Fill::Unset };
+        match d.attr(r, "idx").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) {
+            0 => Fill::None,
+            i if i < 1000 => look.theme_fill(self.d, "a:fillstylelst", i - 1, d.element_children(r).next().and_then(|v| look.colour(self.d, d, v, None))),
+            _ => Fill::Unknown,
+        }
+    }
+
+    /// The text of one shape: contrast, size, links that show an address, and lists typed by hand.
+    fn text(&self, look: &Look, sp: usize, behind: Option<Rgb>, deck: &mut Deck, c: &mut Collector) {
+        let d = self.d;
+        let Some(body) = child(d, sp, "txbody") else { return };
+        let ph = d.find_in(sp, "p:ph").map(|p| d.attr(p, "type").unwrap_or("obj").to_string());
+        let scale = child(d, body, "bodypr").and_then(|b| child(d, b, "normautofit")).and_then(|f| d.attr(f, "fontscale")).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok()).map_or(1.0, |v| if v > 1000.0 { v / 100_000.0 } else { v / 100.0 });
+        let paragraphs: Vec<usize> = d.element_children(body).filter(|&p| d.local(p) == Some("p")).collect();
+        let lines: Vec<Option<String>> = paragraphs.iter().map(|&p| Some(d.find_all_in(p, "a:t").into_iter().map(|t| d.text_raw(t)).collect::<String>())).collect();
+        lines.iter().for_each(|_| c.check("list-unmarked"));
+        for t in typed_lists(&lines) {
+            let status = if t.sure { Status::Fail } else { Status::NeedsReview };
+            c.found(Finding::new("list-unmarked", status, None, self.at(Some(sp)), &[("items", t.items.to_string()), ("marker", t.mark)]));
+        }
+
+        // Where the look of a level is set, nearest first: the shape's own list styles, its placeholder's on the layout and
+        // the master, the master's text styles, and the presentation's.
+        let mut sources: Vec<(&Dom, usize)> = Vec::new();
+        sources.extend(child(d, body, "lststyle").map(|l| (d, l)));
+        for (p, s) in look.placeholders(d, sp) {
+            sources.extend(child(p, s, "txbody").and_then(|b| child(p, b, "lststyle")).map(|l| (p, l)));
+        }
+        let own_sources = sources.len();
+        if let Some(m) = &look.master {
+            let list = match ph.as_deref() {
+                Some("title" | "ctrTitle") => "p:titlestyle",
+                Some("body" | "subTitle" | "obj") => "p:bodystyle",
+                _ => "p:otherstyle",
+            };
+            sources.extend(m.d.find(list).map(|l| (&m.d, l)));
+        }
+        if let Some(p) = &look.defaults {
+            sources.extend(p.d.find("p:defaulttextstyle").map(|l| (&p.d, l)));
+        }
+        let font = child(d, sp, "style").and_then(|s| child(d, s, "fontref")).and_then(|f| d.element_children(f).next());
+
+        for &p in &paragraphs {
+            let ppr = child(d, p, "ppr");
+            let level = ppr.and_then(|x| d.attr(x, "lvl")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) + 1;
+            let mut looks: Vec<(&Dom, usize)> = ppr.and_then(|x| child(d, x, "defrpr")).map(|x| (d, x)).into_iter().collect();
+            let after_own = looks.len() + sources[..own_sources].iter().filter(|(q, l)| child(q, *l, &format!("lvl{level}ppr")).and_then(|x| child(q, x, "defrpr")).is_some()).count();
+            looks.extend(sources.iter().filter_map(|&(q, l)| child(q, l, &format!("lvl{level}ppr")).and_then(|x| child(q, x, "defrpr")).map(|x| (q, x))));
+            for r in d.element_children(p).filter(|&r| d.local(r) == Some("r")) {
+                let text: String = d.find_all_in(r, "a:t").into_iter().map(|t| d.text_raw(t)).collect();
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let own = child(d, r, "rpr");
+                let link = own.and_then(|x| child(d, x, "hlinkclick")).is_some();
+                if link {
+                    c.check("link-address");
+                    let (plain, lower) = (squash(&text), text.trim().to_lowercase());
+                    if !plain.contains(' ') && ["http://", "https://", "ftp://", "www."].iter().any(|s| lower.starts_with(s)) {
+                        c.found(Finding::new("link-address", Status::NeedsReview, None, self.at(Some(sp)), &[("text", short(&plain, 120))]));
+                    }
+                }
+                let attr = |name: &str| own.and_then(|x| d.attr(x, name)).or_else(|| looks.iter().find_map(|(q, x)| q.attr(*x, name))).map(str::to_string);
+                // With nothing said anywhere, PowerPoint uses 18 points.
+                let points = attr("sz").and_then(|v| v.parse::<f64>().ok()).map_or(18.0, |v| v / 100.0) * scale;
+                let raised = attr("baseline").and_then(|v| v.parse::<f64>().ok()).map_or(false, |v| v != 0.0);
+                if !raised {
+                    c.check("text-small");
+                    if points < SMALL_POINTS - 0.01 {
+                        let size = format!("{}", (points * 10.0 + 0.001).floor() / 10.0);
+                        c.found_grouped(format!("pptx text-small {} {size}", self.number), Finding::new("text-small", Status::NeedsReview, None, self.at(Some(sp)), &[("size", size)]));
+                    }
+                }
+
+                let mine = own.map_or(Fill::Unset, |x| look.fill(d, d, x, None));
+                let from = |list: &[(&Dom, usize)]| list.iter().map(|(q, x)| look.fill(d, q, *x, None)).find(|f| *f != Fill::Unset);
+                let front = match mine {
+                    Fill::Unset if link => look.colours.get(&look.theme_name(d, "hlink")).map_or(Fill::Unknown, |x| Fill::Colour(*x)),
+                    Fill::Unset => from(&looks[..after_own.min(looks.len())])
+                        .or_else(|| font.map(|f| look.colour(d, d, f, None).map_or(Fill::Unknown, Fill::Colour)))
+                        .or_else(|| from(&looks[after_own.min(looks.len())..]))
+                        .or_else(|| look.colours.get(&look.theme_name(d, "tx1")).map(|x| Fill::Colour(*x)))
+                        .unwrap_or(Fill::Unknown),
+                    f => f,
+                };
+                let (Fill::Colour(fg), Some(bg)) = (front, behind) else {
+                    deck.unknown_colours = true;
+                    continue;
+                };
+                c.check("contrast-text");
+                let bold = matches!(attr("b").as_deref(), Some("1" | "true"));
+                let res = text_contrast(fg, bg, points, if bold { Weight::Bold } else { Weight::Normal });
+                if res.status != Status::Pass {
+                    let size = if res.large { "large" } else { "normal" };
+                    let params = [("foreground", hex(fg)), ("background", hex(bg)), ("ratio", ratio_words(res.ratio)), ("minimum", minimum_words(res.minimum)), ("size", size.to_string())];
+                    c.found_grouped(format!("pptx {} {} {} {size}", self.number, hex(fg), hex(bg)), Finding::new("contrast-text", res.status, res.variant, self.at(Some(sp)), &params));
+                }
+            }
+        }
+    }
+}
+
+impl Deck {
+    pub(crate) fn finish(&self, lang: Option<&str>, main: &str, c: &mut Collector) {
+        if let Some(lang) = lang {
+            let first = |l: &str| l.split('-').next().unwrap_or("").to_ascii_lowercase();
+            let text: String = self.text.iter().filter(|(l, _)| l.is_empty() || first(l) == first(lang)).map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ");
+            if !text.trim().is_empty() {
+                c.check("lang-mismatch");
+                if let Some(found) = other_language(&text, lang) {
+                    c.found(Finding::new("lang-mismatch", Status::NeedsReview, None, Where::file(main), &[("lang", lang.to_string()), ("found", found.to_string())]));
+                }
+            }
+        }
+        if self.unknown_colours {
+            c.limit("The colours of some text, or of what is behind it (a picture, a gradient), could not be worked out, so its contrast was not checked.");
+        }
+        if self.other_text {
+            c.limit("Text in tables, charts and diagrams was not checked for contrast or size.");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_colours_made_lighter_and_darker() {
+        // PowerPoint's own names for the Office theme: "Blue, Accent 1, Darker 25%", "Text 1, Lighter 50%".
+        assert_eq!(lightness([0x44, 0x72, 0xC4], |l| l * 0.75), [0x2F, 0x55, 0x97]);
+        assert_eq!(lightness(lightness([0, 0, 0], |l| l * 0.5), |l| l + 0.5), [128, 128, 128]);
+        assert_eq!(lightness([0x12, 0x34, 0x56], |l| l), [0x12, 0x34, 0x56]);
+        assert_eq!(linear([255, 255, 255], |x| x * 0.5), [188, 188, 188]);
+    }
+}

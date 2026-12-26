@@ -85,10 +85,16 @@ value):
 | `epub-problems` `#faint` | #AAAAAA on #FFFFFF | 1.05 / 0.45198 = 2.323 | 2.3 | 4.5 | fail |
 | `docx-clean` (Subtle style) | #767676 on #FFFFFF, 11pt | 1.05 / 0.23116 = 4.542 | 4.5 | 4.5 | pass |
 | `docx-problems` paragraph 3 | #999999 on #FFFFFF, 11pt | 2.849 | 2.8 | 4.5 | fail |
+| `pptx-look-problems` shape 3 | #B4C6E7 (accent 1, #4472C4, with 40% of its lightness and 60% more) on #FFFFFF, 20pt | 1.05 / 0.60861 = 1.725 | 1.7 | 3 | fail |
+| `pptx-look-problems` shape 4 | #FFFFFF on #FFFFFF, 18pt | 1.000 | 1.0 | 3 | fail |
+| `pptx-look-clean` shape 5 | #FFFFFF on #203864 (accent 1, 50% darker), 18pt | 1.05 / 0.09056 = 11.595 | 11.5 | 3 | pass |
+| `pptx-look-clean` link | #0563C1 on #FFFFFF, 20pt | 1.05 / 0.17806 = 5.897 | 5.8 | 3 | pass |
 | `pptx-problems` shape 5 | #5A5A5A on #1F1F1F, 24pt | 0.15224 / 0.06370 = 2.390 | 2.3 | 3 | fail |
 
 ## Changes
 
+- **1.2** (2026-12-26): five web page cases and two PowerPoint cases for the new rules. The tables in `html-clean` and
+  `html-tables` have captions, `html-contrast` has a heading, and `html-tables` and `site` have one more finding each.
 - **1.1** (2026-12-26): ten Word cases for the new rules; the table in `docx-clean` has a title, and the one in
   `docx-problems` is reported as having no caption.
 - **1.0** (2026-11-16): the first 20 cases.

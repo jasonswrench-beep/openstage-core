@@ -1,0 +1,115 @@
+{
+  "id": "pptx-look-problems",
+  "about": "Slide 1: light blue words in a theme colour on the white of the master (1.72 to 1), white words on it, white words over a picture (not checked, and the limits say so), a link that shows its address, a list typed by hand, and a shape and a line with no description. Slide 2 has slide 1's title, a fade, words of 8 points set by the layout and words of 16 points shrunk to half, and a table with a cell across two columns. Slide 3 moves on after 5 seconds. The presentation says that it is in English and its words are Spanish.",
+  "input": "problems.pptx",
+  "kind": "pptx",
+  "findings": [
+    {
+      "rule": "contrast-text",
+      "status": "fail",
+      "key": "contrast-text ppt/slides/slide1.xml#id=3",
+      "params": {
+        "foreground": "#B4C6E7",
+        "background": "#FFFFFF",
+        "ratio": "1.7",
+        "minimum": "3",
+        "size": "large"
+      }
+    },
+    {
+      "rule": "contrast-text",
+      "status": "fail",
+      "key": "contrast-text ppt/slides/slide1.xml#id=4",
+      "params": {
+        "foreground": "#FFFFFF",
+        "background": "#FFFFFF",
+        "ratio": "1.0",
+        "minimum": "3",
+        "size": "large"
+      }
+    },
+    {
+      "rule": "link-address",
+      "status": "needs-review",
+      "key": "link-address ppt/slides/slide1.xml#id=7",
+      "params": {
+        "text": "https://example.org/guide"
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "fail",
+      "key": "list-unmarked ppt/slides/slide1.xml#id=8",
+      "params": {
+        "items": "2",
+        "marker": "1."
+      }
+    },
+    {
+      "rule": "alt-missing",
+      "status": "fail",
+      "key": "alt-missing ppt/slides/slide1.xml#id=9"
+    },
+    {
+      "rule": "alt-missing",
+      "status": "fail",
+      "key": "alt-missing ppt/slides/slide1.xml#id=10"
+    },
+    {
+      "rule": "slide-title-same",
+      "status": "needs-review",
+      "key": "slide-title-same ppt/slides/slide2.xml#slide=2",
+      "params": {
+        "slide": "2",
+        "first": "1",
+        "title": "Imprimir"
+      }
+    },
+    {
+      "rule": "slide-transition",
+      "status": "needs-review",
+      "key": "slide-transition ppt/slides/slide2.xml#slide=2",
+      "params": {
+        "slide": "2"
+      }
+    },
+    {
+      "rule": "text-small",
+      "status": "needs-review",
+      "key": "text-small ppt/slides/slide2.xml#id=3",
+      "count": 2,
+      "params": {
+        "size": "8"
+      }
+    },
+    {
+      "rule": "table-merged",
+      "status": "needs-review",
+      "key": "table-merged ppt/slides/slide2.xml#id=5"
+    },
+    {
+      "rule": "slide-transition",
+      "status": "needs-review",
+      "key": "slide-transition ppt/slides/slide3.xml#slide=3",
+      "variant": "timed",
+      "params": {
+        "slide": "3",
+        "seconds": "5"
+      }
+    },
+    {
+      "rule": "lang-mismatch",
+      "status": "needs-review",
+      "key": "lang-mismatch ppt/presentation.xml",
+      "params": {
+        "lang": "en-US",
+        "found": "Spanish"
+      }
+    }
+  ],
+  "rules": {},
+  "limits": [
+    "The colours of some text, or of what is behind it (a picture, a gradient), could not be worked out, so its contrast was not checked.",
+    "Text in tables, charts and diagrams was not checked for contrast or size."
+  ]
+}

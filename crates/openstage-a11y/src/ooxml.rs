@@ -15,7 +15,7 @@ pub(crate) fn xml(zip: &Zip, name: &str) -> Option<Dom> {
 }
 
 /// Where a relationship of type `kind` in a `.rels` part points, as a path in the archive.
-fn rel_target(zip: &Zip, rels: &str, source_dir: &str, kind_suffix: &str) -> Option<String> {
+pub(crate) fn rel_target(zip: &Zip, rels: &str, source_dir: &str, kind_suffix: &str) -> Option<String> {
     let d = xml(zip, rels)?;
     d.find_all("relationship")
         .into_iter()
@@ -62,7 +62,7 @@ fn true_flag(d: &Dom, n: usize) -> bool {
     d.attr_local(n, "val").map_or(true, |v| !matches!(v, "0" | "false" | "off"))
 }
 
-fn ooxml_hex(v: &str) -> Option<Rgb> {
+pub(crate) fn ooxml_hex(v: &str) -> Option<Rgb> {
     if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
         parse_css_color(&format!("#{v}")).map(|c| c.rgb)
     } else {
@@ -396,24 +396,6 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     Ok(1)
 }
 
-fn has_title(d: &Dom) -> bool {
-    d.find_all("p:sp").into_iter().any(|sp| {
-        let ph = d.find_in(sp, "p:ph");
-        let is_title = ph.map_or(false, |p| matches!(d.attr(p, "type"), Some("title") | Some("ctrTitle")));
-        is_title && !squash(&d.find_all_in(sp, "a:t").into_iter().map(|t| d.text_raw(t)).collect::<String>()).is_empty()
-    })
-}
-
-fn solid(d: &Dom, n: usize) -> Option<Rgb> {
-    d.element_children(n).find(|&x| d.local(x) == Some("solidfill")).and_then(|f| d.element_children(f).next()).and_then(|clr| {
-        if d.local(clr) == Some("srgbclr") {
-            d.attr(clr, "val").and_then(ooxml_hex)
-        } else {
-            None
-        }
-    })
-}
-
 pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     let zip = Zip::open(bytes)?;
     let main = rel_target(&zip, "_rels/.rels", "", "/officeDocument").unwrap_or_else(|| "ppt/presentation.xml".to_string());
@@ -425,7 +407,7 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     let mut lang = pres.find_all("a:defrpr").into_iter().find_map(|r| pres.attr(r, "lang").map(str::to_string));
     let mut pictures = false;
     let mut video = false;
-    let mut scheme_colours = false;
+    let mut deck = crate::slides::Deck::default();
     for (si, path) in slides.iter().enumerate() {
         let n = si as u32 + 1;
         let Some(d) = xml(&zip, path) else {
@@ -436,17 +418,34 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
             lang = d.elements().into_iter().find_map(|e| if matches!(d.local(e), Some("rpr") | Some("endpararpr") | Some("defrpr")) { d.attr(e, "lang").map(str::to_string) } else { None });
         }
         c.check("slide-title");
-        if !has_title(&d) {
+        if crate::slides::title(&d).is_none() {
             c.found(Finding::new("slide-title", Status::Fail, None, Where { file: Some(path.clone()), slide: Some(n), ..Where::default() }, &[("slide", n.to_string())]));
         }
         for pic in d.find_all("p:pic") {
             let Some(pr) = d.find_in(pic, "p:cnvpr") else { continue };
+            if d.has_ancestor(pic, "mc:fallback") {
+                continue;
+            }
             if d.find_in(pic, "a:videofile").is_some() || d.descendants(pic).into_iter().any(|e| d.local(e) == Some("media")) {
                 video = true;
                 c.check("captions-missing");
                 c.found(Finding::new("captions-missing", Status::NeedsReview, Some("unknown"), Where { file: Some(path.clone()), slide: Some(n), id: d.attr(pr, "id").map(str::to_string), ..Where::default() }, &[]));
             }
-            pictures |= picture_alt(&d, pr, path, Some(n), c);
+            // A group's own description covers what is in it.
+            if !crate::slides::passed_over(&d, pic) {
+                pictures |= picture_alt(&d, pr, path, Some(n), c);
+            }
+        }
+        // Shapes with no words, and lines: a shape with words is read by its words.
+        for sp in d.find_all("p:sp").into_iter().chain(d.find_all("p:cxnsp")) {
+            let text_box = d.find_in(sp, "p:cnvsppr").and_then(|p| d.attr(p, "txbox")).map_or(false, |v| v == "1" || v == "true");
+            let words = d.find_all_in(sp, "a:t").into_iter().any(|t| !d.text_raw(t).trim().is_empty());
+            if words || text_box || d.find_in(sp, "p:ph").is_some() || crate::slides::passed_over(&d, sp) {
+                continue;
+            }
+            if let Some(pr) = d.find_in(sp, "p:cnvpr") {
+                pictures |= picture_alt(&d, pr, path, Some(n), c);
+            }
         }
         for gf in d.find_all("p:graphicframe") {
             let uri = d.find_in(gf, "a:graphicdata").and_then(|g| d.attr(g, "uri")).unwrap_or("");
@@ -468,52 +467,28 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                 }
             }
         }
-        // 2.4.4 and 1.4.3, run by run.
-        let slide_bg = d.find("p:bgpr").and_then(|b| solid(&d, b));
+        // 2.4.4, run by run.
         for sp in d.find_all("p:sp") {
-            let shape_fill = d.find_in(sp, "p:sppr").and_then(|p| solid(&d, p));
             for r in d.find_all_in(sp, "a:r") {
                 let text: String = d.find_all_in(r, "a:t").into_iter().map(|t| d.text_raw(t)).collect();
-                if text.trim().is_empty() {
-                    continue;
-                }
                 let rpr = d.element_children(r).find(|&x| d.local(x) == Some("rpr"));
-                if let Some(rp) = rpr {
-                    if d.find_in(rp, "a:hlinkclick").is_some() {
-                        let id = d.find_in(sp, "p:cnvpr").and_then(|p| d.attr(p, "id")).map(str::to_string);
-                        let at = Where { file: Some(path.clone()), slide: Some(n), id, ..Where::default() };
-                        c.check("link-name");
-                        c.check("link-vague");
-                        let plain: String = text.to_lowercase().chars().filter(|ch| ch.is_alphanumeric() || ch.is_whitespace()).collect();
-                        if VAGUE.contains(&squash(&plain).as_str()) {
-                            c.found(Finding::new("link-vague", Status::NeedsReview, None, at, &[("text", squash(&text))]));
-                        }
-                    }
-                }
-                let fill = rpr.and_then(|rp| d.element_children(rp).find(|&x| d.local(x) == Some("solidfill")));
-                let fg = fill.and_then(|f| d.element_children(f).next()).and_then(|clr| if d.local(clr) == Some("srgbclr") { d.attr(clr, "val").and_then(ooxml_hex) } else { scheme_colours = true; None });
-                let Some(fg) = fg else { continue };
-                let Some(bg) = shape_fill.or(slide_bg) else {
-                    scheme_colours = true;
+                if text.trim().is_empty() || rpr.map_or(true, |rp| d.find_in(rp, "a:hlinkclick").is_none()) {
                     continue;
-                };
-                c.check("contrast-text");
-                let size_pt = rpr.and_then(|rp| d.attr(rp, "sz")).and_then(|s| s.parse::<f64>().ok()).map(|s| s / 100.0).unwrap_or(18.0);
-                let bold = rpr.and_then(|rp| d.attr(rp, "b")).map_or(false, |b| b == "1" || b == "true");
-                let res = text_contrast(fg, bg, size_pt, if bold { Weight::Bold } else { Weight::Normal });
-                if res.status != Status::Pass {
-                    let size = if res.large { "large" } else { "normal" };
-                    let at = Where { file: Some(path.clone()), slide: Some(n), id: d.find_in(sp, "p:cnvpr").and_then(|p| d.attr(p, "id")).map(str::to_string), ..Where::default() };
-                    let params = [("foreground", hex(fg)), ("background", hex(bg)), ("ratio", ratio_words(res.ratio)), ("minimum", minimum_words(res.minimum)), ("size", size.to_string())];
-                    c.found_grouped(format!("pptx {n} {} {} {size}", hex(fg), hex(bg)), Finding::new("contrast-text", res.status, res.variant, at, &params));
+                }
+                let id = d.find_in(sp, "p:cnvpr").and_then(|p| d.attr(p, "id")).map(str::to_string);
+                c.check("link-name");
+                c.check("link-vague");
+                let plain: String = text.to_lowercase().chars().filter(|ch| ch.is_alphanumeric() || ch.is_whitespace()).collect();
+                if VAGUE.contains(&squash(&plain).as_str()) {
+                    c.found(Finding::new("link-vague", Status::NeedsReview, None, Where { file: Some(path.clone()), slide: Some(n), id, ..Where::default() }, &[("text", squash(&text))]));
                 }
             }
         }
+        let look = crate::slides::Look::of(&zip, path, &main);
+        crate::slides::Slide { d: &d, path, number: n }.check(&look, &mut deck, c);
     }
-    lang_finding(c, lang, Where::file(&main), "presentation");
-    if scheme_colours {
-        c.limit("Some text takes its colour or its background from the theme, which this check does not read.");
-    }
+    lang_finding(c, lang.clone(), Where::file(&main), "presentation");
+    deck.finish(lang.as_deref(), &main, c);
     c.ask("reading-order");
     c.ask("color-only");
     if pictures {

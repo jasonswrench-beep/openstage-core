@@ -4,6 +4,7 @@
 
 use crate::dom::{squash, Dom};
 use crate::ooxml::{para_props, style_id, xml, Styles, WStyle};
+use crate::text::{follows, marker, other_language, short, Marker, SMALL_POINTS};
 use crate::report::{Collector, Finding, Status, Where};
 use crate::zip::Zip;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,8 +22,6 @@ pub(crate) struct Word<'a> {
 
 /// Fewer paragraphs than this with no heading needs review; this many or more fails.
 const HEADINGS_EXPECTED: usize = 12;
-/// In half-points: text under 9 points is very small.
-const SMALL: u32 = 18;
 
 /// One thing in the body (or in a cell or a text box), in order.
 #[derive(Clone, Copy, PartialEq)]
@@ -147,63 +146,6 @@ impl Para {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Marker {
-    /// A typed bullet; `sure` when it is a bullet character, not a hyphen or an asterisk that may be something else.
-    Bullet { sure: bool },
-    /// A number or a letter, with what is around it (`1.`, `(a)`), so that 1. and 2) are not one list.
-    Count { value: u32, shape: String },
-}
-
-/// The list mark a line starts with, and the mark as it is written.
-fn marker(text: &str) -> Option<(Marker, String)> {
-    let t = text.trim_start();
-    let first = t.chars().next()?;
-    let rest = &t[first.len_utf8()..];
-    let spaced = |r: &str| r.starts_with(char::is_whitespace) && !r.trim().is_empty();
-    if "•·▪▫◦‣⁃●○■□➢➤✓✔\u{F0B7}\u{F0A7}\u{F076}\u{F0D8}\u{F0FC}".contains(first) && !rest.trim().is_empty() {
-        return Some((Marker::Bullet { sure: true }, if ('\u{F000}'..='\u{F0FF}').contains(&first) { "•".into() } else { first.to_string() }));
-    }
-    if (matches!(first, '-' | '–' | '*') && spaced(rest)) || (first == 'o' && rest.starts_with('\t') && spaced(rest)) {
-        return Some((Marker::Bullet { sure: false }, first.to_string()));
-    }
-    let open = first == '(';
-    let body = if open { rest } else { t };
-    let end = body.find([')', '.'])?;
-    let (name, close) = (&body[..end], &body[end..end + 1]);
-    if (open && close != ")") || !spaced(&body[end + 1..]) {
-        return None;
-    }
-    let (value, kind) = if !name.is_empty() && name.len() <= 2 && name.bytes().all(|b| b.is_ascii_digit()) {
-        (name.parse().ok()?, "1")
-    } else if name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
-        let b = name.as_bytes()[0];
-        ((b.to_ascii_lowercase() - b'a') as u32 + 1, if b.is_ascii_lowercase() { "a" } else { "A" })
-    } else {
-        return None;
-    };
-    let shape = format!("{}{kind}{close}", if open { "(" } else { "" });
-    Some((Marker::Count { value, shape }, format!("{}{name}{close}", if open { "(" } else { "" })))
-}
-
-fn follows(a: &Marker, b: &Marker) -> bool {
-    match (a, b) {
-        (Marker::Bullet { .. }, Marker::Bullet { .. }) => true,
-        (Marker::Count { value: x, shape: s }, Marker::Count { value: y, shape: t }) => s == t && *y == x + 1,
-        _ => false,
-    }
-}
-
-/// Up to `max` characters of a text, for a message.
-fn short(text: &str, max: usize) -> String {
-    let t = squash(text);
-    if t.chars().count() <= max {
-        t
-    } else {
-        format!("{}...", t.chars().take(max).collect::<String>().trim_end())
-    }
-}
-
 pub(crate) fn check(w: &Word, c: &mut Collector) {
     let d = w.d;
     let at = |object: String| Where { file: Some(w.main.to_string()), object: Some(object), ..Where::default() };
@@ -322,7 +264,7 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         }
         if let Some(z) = p.size {
             c.check("text-small");
-            if z < SMALL {
+            if (z as f64) < SMALL_POINTS * 2.0 {
                 let points = if z % 2 == 0 { (z / 2).to_string() } else { format!("{}.5", z / 2) };
                 c.found_grouped(format!("docx text-small {z}"), Finding::new("text-small", Status::NeedsReview, None, place(p), &[("size", points)]));
             }
@@ -523,29 +465,6 @@ fn objects(w: &Word, c: &mut Collector) {
     }
 }
 
-/// The most common short words of the languages the check can tell apart.
-const COMMON: &[(&str, &str, &[&str])] = &[
-    ("en", "English", &["the", "of", "and", "to", "in", "is", "that", "for", "with", "are", "this", "be", "it", "you", "your"]),
-    ("es", "Spanish", &["el", "la", "los", "las", "de", "que", "y", "en", "un", "una", "por", "con", "para", "es", "del"]),
-    ("fr", "French", &["le", "la", "les", "des", "et", "est", "une", "dans", "pour", "que", "qui", "du", "au", "un", "de"]),
-    ("de", "German", &["der", "die", "das", "und", "ist", "nicht", "ein", "eine", "mit", "für", "von", "den", "zu", "im", "auf"]),
-    ("it", "Italian", &["il", "di", "che", "e", "la", "per", "un", "una", "sono", "non", "con", "del", "della", "le", "gli"]),
-    ("pt", "Portuguese", &["o", "a", "os", "as", "de", "que", "e", "do", "da", "em", "um", "uma", "para", "com", "não"]),
-];
-
-/// The language most of the text reads as, when that is clear and is not the one the document says.
-fn other_language(text: &str, lang: &str) -> Option<&'static str> {
-    let words: Vec<String> = text.split(|ch: char| !ch.is_alphabetic()).filter(|x| !x.is_empty()).map(str::to_lowercase).collect();
-    if words.len() < 50 {
-        return None;
-    }
-    let count = |list: &[&str]| words.iter().filter(|x| list.contains(&x.as_str())).count();
-    let said = lang.split('-').next().unwrap_or("").to_ascii_lowercase();
-    let own = COMMON.iter().find(|x| x.0 == said).map_or(0, |x| count(x.2));
-    let (id, name, n) = COMMON.iter().map(|x| (x.0, x.1, count(x.2))).max_by_key(|x| x.2)?;
-    (id != said && n * 100 >= words.len() * 18 && n >= own * 2).then_some(name)
-}
-
 fn language(w: &Word, paras: &BTreeMap<usize, Para>, c: &mut Collector) {
     let d = w.d;
     let Some(lang) = w.lang else { return };
@@ -587,37 +506,5 @@ fn settings(w: &Word, c: &mut Collector) {
     });
     if other {
         c.limit("Headers, footers, footnotes and endnotes were not checked.");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typed_marks() {
-        let mark = |t: &str| marker(t).map(|m| m.1);
-        assert_eq!(mark("• Paper").as_deref(), Some("•"));
-        assert_eq!(mark("- Paper").as_deref(), Some("-"));
-        assert_eq!(mark("(a) Paper").as_deref(), Some("(a)"));
-        assert_eq!(mark("12) Paper").as_deref(), Some("12)"));
-        for not in ["-5 degrees", "2019. A year", "1.5 litres", "e.g. paper", "on time", "3.", "", "•"] {
-            assert_eq!(mark(not), None, "{not}");
-        }
-        let m = |t: &str| marker(t).unwrap().0;
-        assert!(follows(&m("1. a"), &m("2. b")));
-        assert!(!follows(&m("1. a"), &m("3. b")));
-        assert!(!follows(&m("1. a"), &m("2) b")));
-    }
-
-    #[test]
-    fn the_language_of_a_text() {
-        let es = "La biblioteca de la universidad es un lugar para los estudiantes que buscan libros y artículos. ".repeat(4);
-        let en = "The library of the university is a place for the students that look for books and articles. ".repeat(4);
-        assert_eq!(other_language(&es, "en-US"), Some("Spanish"));
-        assert_eq!(other_language(&es, "es-MX"), None);
-        assert_eq!(other_language(&en, "en"), None);
-        assert_eq!(other_language(&en, "fr"), Some("English"));
-        assert_eq!(other_language("La casa es de los estudiantes", "en"), None);
     }
 }

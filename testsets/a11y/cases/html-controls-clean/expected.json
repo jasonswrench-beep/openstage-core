@@ -1,0 +1,18 @@
+{
+  "id": "html-controls-clean",
+  "about": "Links, frames and controls that look like problems and are not: two links to one page with words between them, a picture in a link described in other words than the link's, two frames with their own titles, different access keys, a named object, native check boxes and headings with no ARIA state, a custom slider with its value, two radio buttons in a fieldset, and a field named by aria-label.",
+  "input": "clean.html",
+  "findings": [],
+  "rules": {
+    "link-adjacent": "pass",
+    "link-address": "pass",
+    "alt-repeats": "pass",
+    "frame-title": "pass",
+    "accesskey-duplicate": "pass",
+    "aria-unknown": "pass",
+    "aria-required": "pass",
+    "control-label": "pass",
+    "group-unnamed": "pass",
+    "alt-missing": "pass"
+  }
+}

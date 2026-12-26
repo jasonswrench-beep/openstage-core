@@ -1,0 +1,22 @@
+{
+  "id": "html-structure-clean",
+  "about": "Structure that looks like a problem and is not: a heading and a description of exactly 120 characters, well-formed lists (one with a script in it, a description list in div groups), two paragraphs that start with a number but do not follow each other, a table named by aria-label whose cells name their headers, a table that holds only a picture, French marked as fr, small raised text, and text of exactly 12 pixels (9 points).",
+  "input": "clean.html",
+  "findings": [],
+  "rules": {
+    "heading-long": "pass",
+    "alt-long": "pass",
+    "list-structure": "pass",
+    "list-unmarked": "pass",
+    "table-caption": "pass",
+    "table-scope": "pass",
+    "table-empty": "pass",
+    "lang-part": "pass",
+    "text-small": "pass",
+    "tag-outdated": "pass",
+    "headings-none": "pass",
+    "heading-deep": "pass",
+    "page-long": "pass",
+    "zoom-blocked": "not-applicable"
+  }
+}

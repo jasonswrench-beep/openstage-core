@@ -1368,6 +1368,16 @@ mod tests {
         checks.iter().find(|c| c.check == name).unwrap_or_else(|| panic!("no check {name}: {checks:?}"))
     }
 
+    /// How long the test really ran, from the clock check's message. A busy computer oversleeps, so a test of one second
+    /// can run a little longer, and the tracks are as long as the real time.
+    fn real_seconds(checks: &[Check]) -> f64 {
+        let message = &find(checks, "audio-clock").message;
+        let words = message.split(" seconds of real time").next().and_then(|m| m.rsplit(' ').next());
+        let seconds = words.and_then(|w| w.parse().ok()).unwrap_or_else(|| panic!("no real time in: {message}"));
+        assert!(seconds >= 1.0, "the test ran for as long as it was asked to, got {seconds}");
+        seconds
+    }
+
     #[test]
     fn a_healthy_computer_hears_both_streams_and_saves_three_files_as_long_as_the_test() {
         let (ok, checks, dir) = run(&platform());
@@ -1403,7 +1413,8 @@ mod tests {
             let bytes = fs::read(dir.path().join("a").join(name)).unwrap();
             assert_eq!(&bytes[0..4], b"RIFF", "{name}");
             let seconds = (bytes.len() - 44) as f64 / 4.0 / R as f64;
-            assert!((0.9..=1.1).contains(&seconds), "{name} is about as long as the test, got {seconds}");
+            let real = real_seconds(&checks);
+            assert!((seconds - real).abs() <= 0.1, "{name} is about as long as the test ({real}), got {seconds}");
         }
     }
 
@@ -1423,7 +1434,11 @@ mod tests {
         // The silent output still gives a track as long as the test: silence filled in.
         let bytes = fs::read(dir.path().join("a/system.wav")).unwrap();
         let seconds = (bytes.len() - 44) as f64 / 4.0 / R as f64;
-        assert!((0.9..=1.1).contains(&seconds), "a quiet computer still gives a full-length track, got {seconds}");
+        let real = real_seconds(&checks);
+        assert!(
+            (seconds - real).abs() <= 0.1,
+            "a quiet computer still gives a full-length track ({real}), got {seconds}"
+        );
     }
 
     #[test]
