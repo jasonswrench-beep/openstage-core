@@ -112,6 +112,18 @@ const COMMON: &[(&str, &str, &[&str])] = &[
     ("pt", "Portuguese", &["o", "a", "os", "as", "de", "que", "e", "do", "da", "em", "um", "uma", "para", "com", "não"]),
 ];
 
+/// The language tag to suggest for a language [`other_language`] names, with the region most used in the United States.
+pub(crate) fn tag_for(name: &str) -> &'static str {
+    match name {
+        "Spanish" => "es-MX",
+        "French" => "fr-FR",
+        "German" => "de-DE",
+        "Italian" => "it-IT",
+        "Portuguese" => "pt-BR",
+        _ => "en-US",
+    }
+}
+
 /// The language most of the text reads as, when that is clear and is not the one the document says.
 pub(crate) fn other_language(text: &str, lang: &str) -> Option<&'static str> {
     let words: Vec<String> = text.split(|ch: char| !ch.is_alphabetic()).filter(|x| !x.is_empty()).map(str::to_lowercase).collect();

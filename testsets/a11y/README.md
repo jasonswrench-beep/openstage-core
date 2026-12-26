@@ -94,7 +94,8 @@ value):
 ## Changes
 
 - **1.2** (2026-12-26): five web page cases and two PowerPoint cases for the new rules. The tables in `html-clean` and
-  `html-tables` have captions, `html-contrast` has a heading, and `html-tables` and `site` have one more finding each.
+  `html-tables` have captions, `html-contrast` has a heading, and `html-tables` and `site` have one more finding each. The Word file in
+  `docx-structure-clean` has a table of contents, and the objects in the layout cases say their size.
 - **1.1** (2026-12-26): ten Word cases for the new rules; the table in `docx-clean` has a title, and the one in
   `docx-problems` is reported as having no caption.
 - **1.0** (2026-11-16): the first 20 cases.

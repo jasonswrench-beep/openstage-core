@@ -1,0 +1,86 @@
+# Repairs of a Word file
+
+What the engine can do about each finding in a Word file (`docx`), and how a tool asks for it. The checks are in
+[A11Y-1](A11Y-1.md) section 6.3. PowerPoint files and web pages are checked, not repaired.
+
+## What a repair promises
+
+1. **The file given is never changed.** A repair makes a new file. The command-line program does not write over one.
+2. **What a repair is not about stays as it was.** Only the tags it must change are written anew: every other byte of the part
+   is kept, and every other part keeps its packed bytes. Comments, tracked changes, fields and formatting are not touched.
+3. **A repair that cannot be made is not made in part**, and it says why.
+4. **The new file is checked again**, and the result carries both reports.
+5. The same file with the same answers gives the same new file, byte for byte.
+
+It refuses a file with a digital signature, which any change would break, and a file the checks cannot read.
+
+## How much of a person it needs
+
+| Tier | |
+|---|---|
+| `automatic` | Safe to make without asking. |
+| `guided` | Shown first, with a suggestion, and made when a person agrees. |
+| `manual` | Needs words only a person can give. |
+| `by-hand` | Not made here; the finding's `fix` says what to do in Word. |
+
+| Rule | Tier | What it does |
+|---|---|---|
+| `page-title` | automatic when a heading gives the title, else guided (the file's name) | Writes the title in the document's properties. |
+| `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly (`en_US`), else guided | Sets the default language. |
+| `lang-mismatch` | guided | Sets the default language, and the language of text marked as being in the wrong one. |
+| `heading-unmarked` | guided | Gives the line Word's own heading style. The look set on the words themselves stays. A style the file does not have is added. Any other line can be made a heading the same way, by its number. |
+| `heading-start`, `heading-order` | guided | Moves the heading to the level that follows, and the headings under it by as many levels. |
+| `heading-deep` | guided | Moves the heading to level 6. |
+| `heading-empty` | guided | Takes the empty heading out; when it holds something else, makes it ordinary text. |
+| `alt-missing`, `alt-weak` | manual | Writes the description, or marks the picture as decorative. A placeholder such as "image" is refused. |
+| `contrast-text` | guided | Changes the colour everywhere this pair is used, to the nearest darker or lighter shade that passes. An answer that does not pass is refused. |
+| `table-headers` | guided | Marks the first row as a header row. |
+| `table-caption` | manual | Writes a title in the table's properties. |
+| `table-blank` | guided | Takes out empty rows, and empty columns when nothing in the table is merged. |
+| `list-unmarked` | guided | Takes the typed marks off and makes a real list with the same numbers or letters. Hyphens and asterisks become bullets. |
+| `link-name`, `link-vague`, `link-address`, `link-same-words` | manual | Changes the link's words, not where it goes. |
+| `object-floating` | guided | Puts the object in line with the text, or marks it as decorative. |
+| `spacing-empty` | guided | Takes the empty paragraphs out and puts 12 points for each on the paragraph before. One that holds a tracked change stays. |
+| `text-small` | guided | Makes the text 9 points, or the size given. |
+| `text-justified` | guided | Aligns the paragraphs to the left. |
+| `control-name` | manual | Gives the control a title. |
+| `headings-none`, `table-merged`, `table-nested`, `text-box`, `captions-missing`, `access-restricted` | by-hand | |
+
+Taking an empty heading out can show a skipped level that it hid. A tool shows the new report, and offers what is in it.
+
+## Asking for repairs
+
+`openstage_a11y::repair::offers(name, bytes, options)` gives the report and one offer for each finding:
+
+```json
+{
+  "id": "heading-unmarked word/document.xml#object=paragraph 2",
+  "rule": "heading-unmarked",
+  "tier": "guided",
+  "action": "Make this line a real heading.",
+  "ask": "level",
+  "suggestion": "2",
+  "before": "What to bring",
+  "after": "Heading 2: What to bring",
+  "places": 1
+}
+```
+
+`id` is the finding's key; when two findings have the same key (Word can give two pictures one number), the later ones end in
+`~2`, `~3`. `ask` is `nothing`, `text`, `description`, `level`, `language`, `color` or `points`. With no `suggestion` it needs an
+answer.
+
+`repair(name, bytes, choices, automatic, options)` makes the new file. A choice is
+`{ "id": "...", "answer": "...", "decorative": false }`; with no `answer`, the suggestion is used. **Every id is a place in the
+file that was given**, so all the choices for one file are sent together, not one after another on the file each time made.
+
+```bash
+openstage-a11y repairs syllabus.docx --json
+openstage-a11y repair syllabus.docx --to "syllabus - accessible.docx" --choices choices.json
+```
+
+## How it is tested
+
+`crates/openstage-a11y/tests/repair.rs` makes each repair by itself on the test set's Word files, and looks that its finding is
+gone, that only the tags it may touch differ, and that every other part is the same; then all of them together. **Not yet
+seen in Word itself** (TESTING-TODO.md).

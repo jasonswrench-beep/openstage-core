@@ -5,6 +5,8 @@
 //! checks only a person can make. Findings warn; nothing here stops anything. A project can turn chosen rules into
 //! blockers of its own ([`Settings`]), and the lists are empty unless the author fills them.
 //!
+//! For a Word file, [`repair`] says what can be done about each finding and makes a new, repaired copy.
+//!
 //! ```
 //! let report = openstage_a11y::check_bytes("page.html", b"<html><title>Hi</title><p>Hello</p></html>", &Default::default()).unwrap();
 //! assert_eq!(report.rules.iter().find(|r| r.rule == "page-lang").unwrap().status, openstage_a11y::Status::Fail);
@@ -18,10 +20,12 @@ mod epub;
 pub mod html;
 mod ooxml;
 pub mod paths;
+pub mod repair;
 pub mod report;
 pub mod settings;
 mod slides;
 mod text;
+mod tree;
 mod vtt;
 mod web;
 mod word;

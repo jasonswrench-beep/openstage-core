@@ -82,14 +82,17 @@ fn picture_alt(d: &Dom, pr: usize, file: &str, slide: Option<u32>, c: &mut Colle
     let alt = if alt.is_empty() { squash(d.attr(pr, "title").unwrap_or("")) } else { alt };
     if alt.is_empty() {
         c.found(Finding::new("alt-missing", Status::Fail, None, at, &[]));
+        c.mark(pr);
         return false;
     }
     c.check("alt-weak");
     let lower = alt.to_lowercase();
     if placeholder_alt(&alt, d.attr(pr, "name")) {
         c.found(Finding::new("alt-weak", Status::Fail, None, at, &[("alt", alt)]));
+        c.mark(pr);
     } else if lower.contains("description automatically generated") {
         c.found(Finding::new("alt-weak", Status::NeedsReview, None, at, &[("alt", alt)]));
+        c.mark(pr);
     }
     true
 }
@@ -263,7 +266,30 @@ pub(crate) fn style_id<'a>(d: &'a Dom, pr: Option<usize>, tag: &str) -> Option<&
     pr.and_then(|p| d.element_children(p).find(|&x| d.local(x) == Some(tag))).and_then(|s| d.attr_local(s, "val"))
 }
 
+/// A Word file's main part as the checks read it.
+pub(crate) struct WordFile {
+    pub(crate) main: String,
+    pub(crate) d: Dom,
+    pub(crate) styles: Styles,
+}
+
+/// The level of a paragraph that is a heading, by its own outline level or its style.
+pub(crate) fn heading_of(d: &Dom, styles: &Styles, p: usize) -> Option<u8> {
+    let ppr = d.element_children(p).find(|&x| d.local(x) == Some("ppr"));
+    let direct = ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("outlinelvl"))).and_then(|o| d.attr_local(o, "val")).and_then(|v| v.parse::<u8>().ok());
+    match direct {
+        Some(l) if l < 9 => Some(l + 1),
+        Some(_) => None,
+        None => styles.heading_level(styles.paragraph(style_id(d, ppr, "pstyle"))),
+    }
+}
+
 pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
+    read_docx(bytes, c).map(|_| 1)
+}
+
+/// Checks a Word file, and gives what was read for the repairs.
+pub(crate) fn read_docx(bytes: &[u8], c: &mut Collector) -> Result<WordFile, String> {
     let zip = Zip::open(bytes)?;
     let main = rel_target(&zip, "_rels/.rels", "", "/officeDocument").unwrap_or_else(|| "word/document.xml".to_string());
     let doc_text = zip.text(&main).map_err(|_| "it has no main document part, so it is not a Word file".to_string())?;
@@ -285,12 +311,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     for (pi, &p) in paragraphs.iter().enumerate() {
         let ppr = d.element_children(p).find(|&x| d.local(x) == Some("ppr"));
         let pstyle = styles.paragraph(style_id(&d, ppr, "pstyle"));
-        let direct = ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("outlinelvl"))).and_then(|o| d.attr_local(o, "val")).and_then(|v| v.parse::<u8>().ok());
-        let level = match direct {
-            Some(l) if l < 9 => Some(l + 1),
-            Some(_) => None,
-            None => styles.heading_level(pstyle),
-        };
+        let level = heading_of(&d, &styles, p);
         let at = Where { file: Some(main.clone()), object: Some(format!("paragraph {}", pi + 1)), ..Where::default() };
         let text = squash(&d.find_all_in(p, "w:t").into_iter().map(|t| d.text_raw(t)).collect::<String>());
         if let Some(level) = level {
@@ -320,6 +341,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                 let size = if res.large { "large" } else { "normal" };
                 let params = [("foreground", hex(fg)), ("background", hex(bg)), ("ratio", ratio_words(res.ratio)), ("minimum", minimum_words(res.minimum)), ("size", size.to_string())];
                 c.found_grouped(format!("docx {} {} {size}", hex(fg), hex(bg)), Finding::new("contrast-text", res.status, res.variant, at.clone(), &params));
+                c.mark(r);
             }
         }
     }
@@ -343,6 +365,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
             let alt = d.attr(shape, "alt").map(squash).unwrap_or_default();
             if alt.is_empty() {
                 c.found(Finding::new("alt-missing", Status::Fail, None, Where { file: Some(main.clone()), id: d.attr(shape, "id").map(str::to_string), ..Where::default() }, &[]));
+                c.mark(shape);
             } else {
                 pictures = true;
             }
@@ -393,7 +416,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     if pictures {
         c.ask("alt-meaning");
     }
-    Ok(1)
+    Ok(WordFile { main, d, styles })
 }
 
 pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {

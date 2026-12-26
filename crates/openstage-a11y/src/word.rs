@@ -43,7 +43,7 @@ fn blocks(d: &Dom, container: usize, out: &mut Vec<Block>) {
 }
 
 /// A paragraph's own runs: not those of a text box in it, nor deleted ones.
-fn runs(d: &Dom, p: usize, out: &mut Vec<usize>) {
+pub(crate) fn runs(d: &Dom, p: usize, out: &mut Vec<usize>) {
     for x in d.element_children(p) {
         match d.local(x) {
             Some("r") => out.push(x),
@@ -54,7 +54,7 @@ fn runs(d: &Dom, p: usize, out: &mut Vec<usize>) {
 }
 
 /// A run's text, with its tabs and line breaks, and a symbol font's bullets as bullets.
-fn run_text(d: &Dom, r: usize) -> String {
+pub(crate) fn run_text(d: &Dom, r: usize) -> String {
     let mut s = String::new();
     for x in d.element_children(r) {
         match d.local(x) {
@@ -181,7 +181,7 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
             if p.is_some() {
                 c.check("list-unmarked");
             }
-            let next = p.filter(|p| !p.heading && !p.listed).and_then(|p| marker(&p.text).map(|(m, s)| (p, m, s)));
+            let next = p.filter(|p| !p.heading && !p.listed && !p.style.starts_with("toc ") && p.style != "table of figures").and_then(|p| marker(&p.text).map(|(m, s)| (p, m, s)));
             match next {
                 Some(n) if group.last().map_or(true, |g| follows(&g.1, &n.1)) => group.push(n),
                 other => {
@@ -195,6 +195,7 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
             typed.extend(g.iter().map(|x| x.0.node));
             let status = if matches!(g[0].1, Marker::Bullet { sure: false }) { Status::NeedsReview } else { Status::Fail };
             c.found(Finding::new("list-unmarked", status, None, place(g[0].0), &[("items", g.len().to_string()), ("marker", g[0].2.clone())]));
+            g.iter().for_each(|x| c.mark(x.0.node));
         }
     }
 
@@ -253,6 +254,7 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         let between_tables = i > 0 && matches!(body[i - 1], Block::Table(_)) && matches!(body.get(i + 1), Some(Block::Table(_)));
         if !p.heading && i + 1 < body.len() && !between_tables && is_blank(d, *n) {
             c.found_grouped("docx spacing-empty".into(), Finding::new("spacing-empty", Status::NeedsReview, None, place(p), &[]));
+            c.mark(*n);
         }
     }
 
@@ -261,12 +263,14 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         c.check("text-justified");
         if p.justified {
             c.found_grouped("docx text-justified".into(), Finding::new("text-justified", Status::NeedsReview, None, place(p), &[]));
+            c.mark(p.node);
         }
         if let Some(z) = p.size {
             c.check("text-small");
             if (z as f64) < SMALL_POINTS * 2.0 {
                 let points = if z % 2 == 0 { (z / 2).to_string() } else { format!("{}.5", z / 2) };
                 c.found_grouped(format!("docx text-small {z}"), Finding::new("text-small", Status::NeedsReview, None, place(p), &[("size", points)]));
+                c.mark(p.node);
             }
         }
     }
@@ -430,6 +434,7 @@ fn objects(w: &Word, c: &mut Collector) {
             c.found(Finding::new("text-box", Status::NeedsReview, None, here, &[("text", short(&words, 80))]));
         } else if d.is(x, "wp:anchor") && !decorative(x) {
             c.found(Finding::new("object-floating", Status::NeedsReview, None, here, &[]));
+            c.mark(x);
         }
         if d.descendants(x).into_iter().any(|e| d.local(e) == Some("webvideopr")) {
             c.check("captions-missing");

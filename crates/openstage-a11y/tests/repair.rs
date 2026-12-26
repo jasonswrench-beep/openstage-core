@@ -1,0 +1,267 @@
+//! Each repair takes its finding away and changes nothing else (`specs/a11y/REPAIRS.md`).
+
+use openstage_a11y::repair::{offers, repair, Ask, Choice, Offer, Repaired, Tier};
+use openstage_a11y::zip::Zip;
+use openstage_a11y::{check_bytes, Report};
+use std::collections::BTreeMap;
+
+const DOC: &str = "word/document.xml";
+
+fn case(id: &str) -> Vec<u8> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testsets/a11y/cases").join(id);
+    let file = if id.contains("problems") { "problems.docx" } else { "clean.docx" };
+    std::fs::read(dir.join(file)).unwrap()
+}
+
+/// The clean case with another body, other styles added, or more parts.
+fn made(body: &str, more: &[(&str, &str)]) -> Vec<u8> {
+    let base = case("docx-clean");
+    let ns = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+    let mut parts = BTreeMap::from([(DOC.to_string(), format!("\u{FEFF}<?xml version=\"1.0\"?>\r\n<w:document {ns}><w:body>{body}<w:sectPr/></w:body></w:document>").into_bytes())]);
+    parts.extend(more.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())));
+    Zip::open(&base).unwrap().with_changed(&parts).unwrap()
+}
+
+fn p(ppr: &str, text: &str) -> String {
+    format!("<w:p>{}<w:r><w:t>{text}</w:t></w:r></w:p>", if ppr.is_empty() { String::new() } else { format!("<w:pPr>{ppr}</w:pPr>") })
+}
+
+fn text(bytes: &[u8], part: &str) -> String {
+    String::from_utf8(Zip::open(bytes).unwrap().read(part).unwrap()).unwrap()
+}
+
+/// What a person might answer.
+fn answer(o: &Offer) -> Choice {
+    match (&o.suggestion, o.ask) {
+        (Some(_), _) | (None, Ask::Nothing) => Choice::accept(&o.id),
+        (None, Ask::Language) => Choice::answer(&o.id, "en-US"),
+        _ => Choice::answer(&o.id, &format!("Words for {} & \"more\"", o.rule)),
+    }
+}
+
+fn fix(bytes: &[u8], choices: &[Choice], automatic: bool) -> Repaired {
+    let r = repair("test file.docx", bytes, choices, automatic, &Default::default()).unwrap();
+    assert_eq!(check_bytes("test file.docx", &r.bytes, &Default::default()).unwrap(), r.after);
+    r
+}
+
+fn rules(r: &Report) -> Vec<&str> {
+    r.findings.iter().map(|f| f.rule.as_str()).collect()
+}
+
+/// The tags and texts of some XML that are in one and not in the other.
+fn difference(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
+    let pieces = |s: &str| {
+        let mut m: BTreeMap<String, i32> = BTreeMap::new();
+        for part in s.split_inclusive('>') {
+            let (words, tag) = part.split_at(part.find('<').unwrap_or(part.len()));
+            for x in [words, tag].into_iter().filter(|x| !x.is_empty()) {
+                *m.entry(x.to_string()).or_insert(0) += 1;
+            }
+        }
+        m
+    };
+    let (a, b) = (pieces(old), pieces(new));
+    let more = |a: &BTreeMap<String, i32>, b: &BTreeMap<String, i32>| a.iter().filter(|(k, n)| **n > *b.get(*k).unwrap_or(&0)).map(|(k, _)| k.clone()).collect();
+    (more(&a, &b), more(&b, &a))
+}
+
+/// What a repair may touch in the main part: the start of each tag it takes out or puts in, and `#` for words.
+fn may_touch(rule: &str) -> &'static [&'static str] {
+    match rule {
+        "page-title" | "page-lang" => &[],
+        "heading-unmarked" | "heading-start" | "heading-order" | "heading-deep" => &["w:pPr", "w:pStyle", "w:outlineLvl"],
+        "heading-empty" => &["w:p", "w:pPr", "w:pStyle", "w:r"],
+        "alt-missing" | "alt-weak" => &["wp:docPr", "v:shape"],
+        "contrast-text" => &["w:rPr", "w:color"],
+        "table-headers" => &["w:trPr", "w:tblHeader"],
+        "table-caption" => &["w:tblPr", "w:tblCaption"],
+        "table-blank" => &["w:tr", "w:trPr", "w:tc", "w:tcPr", "w:p", "w:gridCol", "w:cantSplit"],
+        "list-unmarked" => &["#", "w:t", "w:tab", "w:sym", "w:pPr", "w:numPr", "w:ilvl", "w:numId", "w:ind"],
+        "link-name" | "link-vague" | "link-address" | "link-same-words" => &["#", "w:t", "w:r"],
+        "object-floating" => &["wp:"],
+        "spacing-empty" => &["w:p", "w:pPr", "w:spacing", "w:r", "w:t"],
+        "text-small" => &["w:rPr", "w:sz", "w:szCs"],
+        "text-justified" => &["w:pPr", "w:jc"],
+        "control-name" => &["w:alias"],
+        "lang-mismatch" => &["w:lang"],
+        r => panic!("no list for {r}"),
+    }
+}
+
+const PROBLEMS: &[&str] = &["docx-problems", "docx-structure-problems", "docx-links-problems", "docx-tables-problems", "docx-layout-problems"];
+
+#[test]
+fn each_repair_takes_its_finding_away_and_touches_nothing_else() {
+    let mut made = BTreeMap::new();
+    let extra = rich();
+    let files: Vec<(&str, Vec<u8>)> = PROBLEMS.iter().map(|id| (*id, case(id))).chain([("rich", extra)]).collect();
+    for (id, bytes) in &files {
+        let all = offers("test file.docx", bytes, &Default::default()).unwrap();
+        assert_eq!(all.offers.len(), all.report.findings.len());
+        for o in all.offers.iter().filter(|o| o.tier != Tier::ByHand) {
+            let r = fix(bytes, &[answer(o)], false);
+            assert_eq!((r.done.len(), &r.skipped[..]), (1, &[][..]), "{id} {}", o.id);
+            let count = |r: &Report| r.findings.iter().filter(|f| f.rule == o.rule).count();
+            assert_eq!(count(&r.after), count(&all.report) - 1, "{id} {}", o.id);
+            let (out, put) = difference(&text(bytes, DOC), &text(&r.bytes, DOC));
+            for x in out.iter().chain(&put) {
+                let name = x.trim_start_matches(['<', '/']).split([' ', '/', '>']).next().unwrap();
+                let fine = may_touch(&o.rule).iter().any(|m| if x.starts_with('<') { *m == name || (m.ends_with(':') && name.starts_with(m)) } else { *m == "#" });
+                assert!(fine, "{id} {}: touched {x}", o.id);
+            }
+            // Every other part is byte for byte what it was.
+            let (a, b) = (Zip::open(bytes).unwrap(), Zip::open(&r.bytes).unwrap());
+            let may = ["docProps/core.xml", "word/styles.xml", "word/numbering.xml", "[Content_Types].xml", "word/_rels/document.xml.rels", DOC];
+            for n in a.names().iter().filter(|n| !may.contains(&n.as_str())) {
+                assert_eq!(a.read(n).unwrap(), b.read(n).unwrap(), "{id} {n}");
+            }
+            *made.entry(o.rule.clone()).or_insert(0) += 1;
+        }
+    }
+    // Every repair there is has been tried; `page-lang` has a test of its own.
+    let tried: Vec<&str> = made.keys().map(String::as_str).collect();
+    let every = ["alt-missing", "alt-weak", "contrast-text", "control-name", "heading-deep", "heading-empty", "heading-order", "heading-start", "heading-unmarked", "lang-mismatch", "link-address", "link-name", "link-same-words", "link-vague", "list-unmarked", "object-floating", "page-title", "spacing-empty", "table-blank", "table-caption", "table-headers", "text-justified", "text-small"];
+    assert_eq!(tried, every);
+}
+
+/// A document with much that no repair may touch, and the problems the set's cases do not have.
+fn rich() -> Vec<u8> {
+    let es = "La biblioteca de la universidad es un lugar para los estudiantes que buscan libros y artículos en la ciudad. ".repeat(4);
+    let body = [
+        p("<w:pStyle w:val=\"Heading2\"/>", "Inicio"),
+        p("<w:outlineLvl w:val=\"6\"/>", "Hondo"),
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr><w:bookmarkStart w:id=\"7\" w:name=\"x\"/></w:p>".into(),
+        format!("<w:p w:rsidR=\"00AB\"><w:commentRangeStart w:id=\"3\"/><w:ins w:id=\"9\" w:author=\"Ana\"><w:r><w:rPr><w:lang w:val=\"en-GB\"/></w:rPr><w:t>{es}</w:t></w:r></w:ins><w:del w:id=\"10\" w:author=\"Ana\"><w:r><w:delText>viejo</w:delText></w:r></w:del><w:commentRangeEnd w:id=\"3\"/><w:r><w:commentReference w:id=\"3\"/></w:r><w:bookmarkEnd w:id=\"7\"/></w:p>"),
+        "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>".into(),
+        "<w:p><w:r><w:t>Ver </w:t></w:r><w:hyperlink w:anchor=\"x\"><w:r><w:t></w:t></w:r></w:hyperlink></w:p>".into(),
+        "<w:p><w:hyperlink w:anchor=\"x\"><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">click </w:t></w:r><w:r><w:t>here</w:t></w:r></w:hyperlink></w:p>".into(),
+        "<w:p><w:r><w:t>(b)</w:t></w:r><w:r><w:tab/><w:t>Uno</w:t></w:r></w:p>".into(),
+        p("<w:ind w:left=\"720\" w:firstLine=\"100\"/>", "(c) Dos"),
+    ];
+    made(&body.concat(), &[("word/comments.xml", "<c>A comment</c>"), ("word/media/x.bin", "\u{1}\u{2}")])
+}
+
+#[test]
+fn all_repairs_together() {
+    for id in PROBLEMS {
+        let bytes = case(id);
+        let all = offers("test file.docx", &bytes, &Default::default()).unwrap();
+        let hands: Vec<&str> = all.offers.iter().filter(|o| o.tier == Tier::ByHand).map(|o| o.rule.as_str()).collect();
+        let choices: Vec<Choice> = all.offers.iter().filter(|o| o.tier != Tier::ByHand).map(answer).collect();
+        let r = fix(&bytes, &choices, true);
+        assert!(r.skipped.is_empty(), "{id}: {:?}", r.skipped);
+        assert_eq!(rules(&r.after), hands, "{id}");
+        // The same input and answers give the same file.
+        assert_eq!(fix(&bytes, &choices, true).bytes, r.bytes);
+    }
+}
+
+#[test]
+fn a_file_with_nothing_chosen_is_given_back_as_it_was() {
+    for id in PROBLEMS.iter().chain(&["docx-clean"]) {
+        let bytes = case(id);
+        assert_eq!(fix(&bytes, &[], false).bytes, bytes);
+    }
+}
+
+#[test]
+fn title_and_language_need_no_asking_when_the_words_say_them() {
+    let en = "The library of the university is a place for the students that look for books and articles in the city. ".repeat(4);
+    let bytes = made(&[p("<w:pStyle w:val=\"Heading1\"/>", "Using the library &amp; its rooms"), p("", &en)].concat(), &[("word/styles.xml", &text(&case("docx-clean"), "word/styles.xml").replace("<w:lang w:val=\"en-US\"/>", "")), ("docProps/core.xml", "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\"/>")]);
+    let r = fix(&bytes, &[], true);
+    assert_eq!(rules(&r.before), ["page-title", "page-lang"]);
+    assert_eq!(rules(&r.after), [""; 0]);
+    assert!(text(&r.bytes, "docProps/core.xml").contains(">Using the library &amp; its rooms</dc:title>"));
+    assert!(text(&r.bytes, "word/styles.xml").contains("<w:lang w:val=\"en-US\"/>"));
+    assert_eq!(text(&r.bytes, DOC), text(&bytes, DOC));
+    // With only the file's name to go by, a person is asked.
+    let bytes = made(&p("", "Hello"), &[("docProps/core.xml", "<cp:coreProperties xmlns:cp=\"x\"/>")]);
+    let o = offers("week_2-notes.docx", &bytes, &Default::default()).unwrap().offers.remove(0);
+    assert_eq!((o.tier, o.suggestion.as_deref()), (Tier::Guided, Some("week 2 notes")));
+}
+
+#[test]
+fn a_typed_list_keeps_its_numbers_and_gets_the_parts_it_needs() {
+    let r = fix(&rich(), &offers("a.docx", &rich(), &Default::default()).unwrap().offers.iter().filter(|o| o.rule == "list-unmarked").map(answer).collect::<Vec<_>>(), false);
+    let list = text(&r.bytes, "word/numbering.xml");
+    assert!(list.contains("<w:start w:val=\"2\"/><w:numFmt w:val=\"lowerLetter\"/><w:lvlText w:val=\"(%1)\"/>"), "{list}");
+    let doc = text(&r.bytes, DOC);
+    assert!(doc.contains("<w:t></w:t></w:r><w:r><w:t>Uno</w:t>"), "{doc}");
+    assert!(doc.contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:ind w:left=\"1180\" w:hanging=\"360\"/></w:pPr><w:r><w:t>Dos</w:t>"), "{doc}");
+    assert!(text(&r.bytes, "[Content_Types].xml").contains("PartName=\"/word/numbering.xml\""));
+    assert!(text(&r.bytes, "word/_rels/document.xml.rels").contains("Target=\"numbering.xml\""));
+}
+
+#[test]
+fn a_heading_takes_those_under_it_along() {
+    let h = |l: u8, t: &str| p(&format!("<w:outlineLvl w:val=\"{}\"/>", l - 1), t);
+    let bytes = made(&[h(1, "A"), h(3, "B"), h(5, "C"), h(4, "D"), h(2, "E"), h(3, "F")].concat(), &[]);
+    let all = offers("a.docx", &bytes, &Default::default()).unwrap().offers;
+    let r = fix(&bytes, &all.iter().filter(|o| o.rule == "heading-order").map(answer).collect::<Vec<_>>(), false);
+    let doc = text(&r.bytes, DOC);
+    let styles: Vec<&str> = doc.split("<w:pStyle w:val=\"").skip(1).map(|s| &s[..8]).collect();
+    // B, C and D moved; A, E and F kept their own levels.
+    assert_eq!(styles, ["Heading2", "Heading3", "Heading3"]);
+    assert!(!rules(&r.after).contains(&"heading-order"));
+}
+
+#[test]
+fn empty_paragraphs_leave_their_space_and_their_bookmarks() {
+    let blank = "<w:p/>";
+    let body = [
+        p("", "One"), blank.into(), "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"b\"/><w:bookmarkEnd w:id=\"1\"/></w:p>".into(), p("", "Two"),
+        "<w:p><w:pPr><w:rPr><w:del w:id=\"2\" w:author=\"Ana\"/></w:rPr></w:pPr></w:p>".into(), p("", "Three"), "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>".into(), p("", "Four"),
+    ]
+    .concat();
+    let bytes = made(&body, &[]);
+    let r = fix(&bytes, &[Choice::accept("spacing-empty word/document.xml#object=paragraph 2")], false);
+    let doc = text(&r.bytes, DOC);
+    assert!(doc.contains("<w:pPr><w:spacing w:after=\"480\"/></w:pPr><w:r><w:t>One</w:t></w:r></w:p><w:bookmarkStart w:id=\"1\" w:name=\"b\"/><w:bookmarkEnd w:id=\"1\"/><w:p><w:r><w:t>Two"), "{doc}");
+    assert!(doc.contains("<w:del w:id=\"2\"") && doc.contains("w:type=\"page\""));
+    assert!(doc.starts_with("\u{FEFF}<?xml version=\"1.0\"?>\r\n"));
+}
+
+#[test]
+fn pictures_can_be_described_or_marked_as_decorative() {
+    let bytes = case("docx-problems");
+    let o = offers("a.docx", &bytes, &Default::default()).unwrap().offers.into_iter().find(|o| o.rule == "alt-missing").unwrap();
+    let r = fix(&bytes, &[Choice { decorative: true, ..Choice::accept(&o.id) }], false);
+    assert!(!rules(&r.after).contains(&"alt-missing"));
+    assert!(text(&r.bytes, DOC).contains("adec:decorative"));
+    // The other way round: a description takes the place of an older one.
+    let r = fix(&bytes, &[Choice::answer(&o.id, "image")], false);
+    assert_eq!((r.bytes == bytes, r.skipped[0].reason.as_str()), (true, "\"image\" does not say what the picture shows."));
+}
+
+#[test]
+fn answers_that_would_not_help_are_refused_with_a_reason() {
+    let bytes = case("docx-problems");
+    let all = offers("a.docx", &bytes, &Default::default()).unwrap().offers;
+    let id = |rule: &str| all.iter().find(|o| o.rule == rule).unwrap().id.clone();
+    let choices = [
+        Choice::answer(&id("contrast-text"), "#999998"),
+        Choice::accept(&id("alt-missing")),
+        Choice::answer("alt-missing word/document.xml#id=999", "A door"),
+        Choice::answer("heading-unmarked word/document.xml#object=paragraph 999", "2"),
+    ];
+    let r = fix(&bytes, &choices, false);
+    assert_eq!((r.done.len(), r.skipped.len()), (0, 4), "{:?}", r.skipped);
+    assert!(r.bytes == bytes);
+}
+
+#[test]
+fn any_line_can_be_made_a_heading() {
+    let bytes = made(&[p("", "Not bold, but a heading"), p("", "Text.")].concat(), &[]);
+    let r = fix(&bytes, &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "4")], false);
+    assert!(text(&r.bytes, DOC).contains("<w:pPr><w:pStyle w:val=\"Heading4\"/></w:pPr><w:r><w:t>Not bold"));
+    // The file had no style for level 4.
+    assert!(text(&r.bytes, "word/styles.xml").contains("<w:name w:val=\"heading 4\"/>"));
+}
+
+#[test]
+fn files_a_repair_would_break_are_refused() {
+    let signed = made(&p("", "Hello"), &[("_xmlsignatures/sig1.xml", "<s/>")]);
+    assert!(offers("a.docx", &signed, &Default::default()).unwrap_err().to_string().contains("digital signature"));
+    assert!(offers("a.pptx", b"PK", &Default::default()).is_err());
+}

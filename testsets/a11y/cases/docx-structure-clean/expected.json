@@ -1,6 +1,6 @@
 {
   "id": "docx-structure-clean",
-  "about": "A Word file whose structure is right, with near misses: a real list, a bold sentence, a bold caption, a bold line in a list, one line that starts with a hyphen, numbers that do not follow each other, an empty paragraph between two tables and one at the end, editing restrictions that are not turned on, and Spanish words marked as Spanish.",
+  "about": "A Word file whose structure is right, with near misses: a table of contents with numbers in it, a real list, a bold sentence, a bold caption, a bold line in a list, one line that starts with a hyphen, numbers that do not follow each other, an empty paragraph between two tables and one at the end, editing restrictions that are not turned on, and Spanish words marked as Spanish.",
   "input": "clean.docx",
   "kind": "docx",
   "findings": [],

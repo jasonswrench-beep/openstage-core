@@ -86,6 +86,9 @@ no screen to share and no one to allow screen recording, so nothing below has be
 - [ ] **Compare a Word file in Ally and YuJa Panorama** (revision 1.1). Upload `testsets\a11y\cases\docx-clean\clean.docx`
   and a real document to a course that has each, and note anything they report that the engine does not. Try a table with a
   title in its properties and one with a Caption paragraph: `specs\a11y\CHECKERS.md` says why.
+- [ ] **Open repaired files in Word** (engine 0.4.0). Run `openstage-a11y repairs <file.docx> --json`, then `openstage-a11y repair
+  <file.docx> --to <new.docx>` with a few choices, on `docx-structure-problems` and a real document. Word must open the new
+  file with no repair message, lists and headings must look right, and Word's own checker must agree that the problems are gone.
 - [ ] **Compare a presentation and a web page in Ally and YuJa Panorama** (revision 1.2), the same way, with
   `pptx-look-clean\clean.pptx` and `html-structure-clean\clean.html`. Look above all at what Panorama says about slide
   transitions and about contrast in theme colours.
