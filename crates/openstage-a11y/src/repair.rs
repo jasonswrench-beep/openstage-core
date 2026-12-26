@@ -19,7 +19,7 @@ use crate::paths::dir;
 use crate::report::{Collector, Finding, Input, Report};
 use crate::text::{marker, other_language, short, tag_for, Marker, SMALL_POINTS};
 use crate::tree::{escape, Tree};
-use crate::word::{run_text, runs};
+use crate::word::{look, run_text, runs, Look};
 use crate::zip::Zip;
 use crate::{check_bytes, kind_of, Error, Options};
 use serde::{Deserialize, Serialize};
@@ -169,10 +169,11 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
     if automatic {
         todo.extend(offers.iter().enumerate().filter(|(_, o)| o.tier == Tier::Automatic && !seen.contains(&o.id)).map(|(i, o)| (Some(i), Choice::accept(&o.id))));
     }
-    // New headings first, so that a change of level moves them too; what takes paragraphs out last.
+    // Changes of level first: they move the headings the file had, and a new heading has the level it was given. What takes
+    // paragraphs out comes last.
     todo.sort_by_key(|(i, _)| {
         let turn = match i.map_or("heading-unmarked", |i| offers[i].rule.as_str()) {
-            "heading-unmarked" => 0,
+            "heading-start" | "heading-order" | "heading-deep" => 0,
             "heading-empty" => 2,
             "spacing-empty" => 3,
             _ => 1,
@@ -327,34 +328,66 @@ impl<'a> Job<'a> {
         (!t.is_empty() && !placeholder_title(&t)).then_some(t)
     }
 
-    /// The level for a line that becomes a heading: one below the real heading before it, else the first.
-    fn level_after(&self, p: usize) -> u8 {
-        let at = self.paragraphs.iter().position(|&x| x == p).unwrap_or(0);
-        let before = self.paragraphs[..at].iter().rev().find_map(|x| self.levels.get(x));
-        match before {
-            Some(l) => (l + 1).min(6),
-            None => 1,
+    /// The level suggested for each line made to look like a heading, by paragraph. The headings the file has count as they
+    /// are once their own levels are put right, so that one stray "Heading 7" does not send every line after it to level 6.
+    /// Lines set the same way get the same level, and one at the left gets the level below a centred one.
+    fn suggested_levels(&self) -> BTreeMap<usize, u8> {
+        let lines: BTreeSet<usize> = self.report.findings.iter().filter(|f| f.rule == "heading-unmarked").filter_map(|f| self.numbered(f)).collect();
+        let theirs: BTreeMap<usize, usize> = self.same.iter().map(|(&t, &o)| (o, t)).collect();
+        let mut out = BTreeMap::new();
+        // The levels of the headings a place is under, as the file has them: how many there are is the level it should have.
+        let mut above: Vec<u8> = Vec::new();
+        let mut known: Vec<(Look, u8)> = Vec::new();
+        // The level of the heading or line before.
+        let mut last = 0;
+        for p in &self.paragraphs {
+            if let Some(&l) = self.levels.get(p).filter(|_| !self.words(*p).is_empty()) {
+                above.retain(|&a| a < l);
+                above.push(l);
+                last = above.len() as u8;
+                known.retain(|k| k.1 <= last + 1);
+            } else if lines.contains(p) {
+                let its = look(&self.file.d, &self.file.styles, theirs[p]);
+                // Only the first line before any heading can be the document's own.
+                if above.is_empty() && out.is_empty() {
+                    out.insert(*p, 1);
+                    last = 1;
+                    continue;
+                }
+                let level = known.iter().find(|k| k.0 == its).map(|k| k.1).unwrap_or_else(|| {
+                    let centred = known.iter().filter(|k| k.0.centred && !its.centred && k.0.size >= its.size).map(|k| k.1 + 1).max();
+                    centred.unwrap_or(above.len().max(1) as u8 + 1)
+                });
+                // No level is skipped.
+                let level = level.min(last + 1).min(6);
+                last = level;
+                if !known.iter().any(|k| k.0 == its) {
+                    known.push((its, level));
+                }
+                out.insert(*p, level);
+            }
         }
+        out
     }
 
     // ---- the offers ----
 
     fn offers(&self) -> Vec<Offer> {
         let mut ids: BTreeMap<String, usize> = BTreeMap::new();
-        let mut first_line = true;
+        let levels = self.suggested_levels();
         let list = self.report.findings.iter().enumerate();
         list.map(|(i, f)| {
             let n = ids.entry(f.key.clone()).or_insert(0);
             *n += 1;
             let id = if *n == 1 { f.key.clone() } else { format!("{}~{n}", f.key) };
             let mut o = Offer { id, rule: f.rule.clone(), tier: Tier::Guided, action: String::new(), ask: Ask::Nothing, suggestion: None, before: String::new(), after: None, places: self.marked(i).len().max(1) };
-            self.fill(i, f, &mut o, &mut first_line);
+            self.fill(i, f, &mut o, &levels);
             o
         })
         .collect()
     }
 
-    fn fill(&self, i: usize, f: &Finding, o: &mut Offer, first_line: &mut bool) {
+    fn fill(&self, i: usize, f: &Finding, o: &mut Offer, levels: &BTreeMap<usize, u8>) {
         let node = self.numbered(f);
         let get = |k: &str| f.params.get(k).cloned().unwrap_or_default();
         let line = |n: Option<usize>| n.map(|n| short(&self.words(n), 120)).unwrap_or_default();
@@ -387,11 +420,7 @@ impl<'a> Job<'a> {
             }
             "heading-unmarked" => {
                 o.ask = Ask::Level;
-                let mut level = node.map_or(2, |n| self.level_after(n));
-                // Only the first line before any heading can be the document's own.
-                if level == 1 && !std::mem::take(first_line) {
-                    level = 2;
-                }
+                let level = node.and_then(|n| levels.get(&n)).copied().unwrap_or(2);
                 o.suggestion = Some(level.to_string());
                 o.action = "Make this line a real heading.".into();
                 o.before = line(node);

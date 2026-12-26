@@ -279,6 +279,65 @@ fn any_line_can_be_made_a_heading() {
     assert!(text(&r.bytes, "word/styles.xml").contains("<w:name w:val=\"heading 4\"/>"));
 }
 
+/// A bold line, in the middle or at the left.
+fn bold(centred: bool, words: &str) -> String {
+    let jc = if centred { "<w:pPr><w:jc w:val=\"center\"/></w:pPr>" } else { "" };
+    format!("<w:p>{jc}<w:r><w:rPr><w:b/></w:rPr><w:t>{words}</w:t></w:r></w:p>")
+}
+
+fn levels(bytes: &[u8]) -> Vec<(String, String)> {
+    let all = offers("a.docx", bytes, &Default::default()).unwrap().offers;
+    all.into_iter().filter(|o| o.rule == "heading-unmarked").map(|o| (o.before, o.suggestion.unwrap())).collect()
+}
+
+fn pairs<'a>(list: &'a [(String, String)]) -> Vec<(&'a str, &'a str)> {
+    list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
+}
+
+#[test]
+fn one_heading_that_is_too_deep_does_not_take_the_new_ones_with_it() {
+    let h = |l: u8, t: &str| p(&format!("<w:outlineLvl w:val=\"{}\"/>", l - 1), t);
+    let words = p("", "Some words under it.");
+    let body = [h(2, "Syllabus"), words.clone(), bold(false, "GRADING"), words.clone(), h(7, "GRADE"), words.clone(), bold(false, "Attendance"), words.clone(), bold(false, "Late work"), words];
+    let bytes = made(&body.concat(), &[]);
+    assert_eq!(pairs(&levels(&bytes)), [("GRADING", "2"), ("Attendance", "2"), ("Late work", "2")]);
+    // Every suggestion taken: the levels are the ones shown, and none is skipped.
+    let all = offers("a.docx", &bytes, &Default::default()).unwrap().offers;
+    let r = fix(&bytes, &all.iter().filter(|o| o.rule.starts_with("heading-")).map(answer).collect::<Vec<_>>(), false);
+    let doc = text(&r.bytes, DOC);
+    let styles: Vec<&str> = doc.split("<w:pStyle w:val=\"").skip(1).map(|s| &s[..8]).collect();
+    assert_eq!(styles, ["Heading1", "Heading2", "Heading2", "Heading2", "Heading2"]);
+    assert!(!rules(&r.after).iter().any(|r| r.starts_with("heading-")));
+}
+
+#[test]
+fn a_heading_at_the_left_goes_under_a_centred_one() {
+    let words = p("", "Some words under it.");
+    let lines = [(true, "Author Note"), (true, "Method"), (false, "Participants"), (false, "Procedure"), (true, "Results")];
+    let bytes = made(&lines.iter().map(|(c, t)| bold(*c, t) + &words).collect::<String>(), &[]);
+    assert_eq!(pairs(&levels(&bytes)), [("Author Note", "1"), ("Method", "2"), ("Participants", "3"), ("Procedure", "3"), ("Results", "2")]);
+    // Not under one that ended with the heading before it.
+    let h = p("<w:outlineLvl w:val=\"0\"/>", "Part Two");
+    let bytes = made(&[bold(true, "Part One"), words.clone(), bold(true, "Method"), words.clone(), h, words.clone(), bold(false, "Reading"), words].concat(), &[]);
+    assert_eq!(pairs(&levels(&bytes)), [("Part One", "1"), ("Method", "2"), ("Reading", "2")]);
+}
+
+#[test]
+fn the_caption_of_a_table_or_figure_is_not_a_heading() {
+    let words = p("", "Some words under it.");
+    let body = [bold(false, "Results"), words.clone(), bold(false, "Table 1"), bold(false, "Means and Deviations"), words.clone(), bold(false, "Figure 4.2. Three Models"), words.clone(), bold(false, "Table manners"), words];
+    let bytes = made(&body.concat(), &[]);
+    assert_eq!(pairs(&levels(&bytes)), [("Results", "1"), ("Table manners", "2")]);
+}
+
+#[test]
+fn an_empty_heading_is_only_reported_as_empty() {
+    let h = |l: u8, t: &str| p(&format!("<w:outlineLvl w:val=\"{}\"/>", l - 1), t);
+    let found = check_bytes("a.docx", &made(&[h(3, ""), h(1, "Title"), p("", "Words.")].concat(), &[]), &Default::default()).unwrap();
+    let headings: Vec<&str> = rules(&found).into_iter().filter(|r| r.starts_with("heading")).collect();
+    assert_eq!(headings, ["heading-empty"]);
+}
+
 #[test]
 fn files_a_repair_would_break_are_refused() {
     let signed = made(&p("", "Hello"), &[("_xmlsignatures/sig1.xml", "<s/>")]);
