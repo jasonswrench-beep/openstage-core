@@ -1,0 +1,13 @@
+{
+  "id": "docx-links-clean",
+  "about": "Links that say where they go; two with the same words that go to the same page (one address ends with a slash); an e-mail address.",
+  "input": "clean.docx",
+  "kind": "docx",
+  "findings": [],
+  "rules": {
+    "link-address": "pass",
+    "link-same-words": "pass",
+    "link-vague": "pass",
+    "link-name": "pass"
+  }
+}

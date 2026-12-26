@@ -1,0 +1,26 @@
+{
+  "id": "docx-links-problems",
+  "about": "A link that shows its address, and three links with the same words that go to two pages.",
+  "input": "problems.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "link-address",
+      "status": "needs-review",
+      "key": "link-address word/document.xml#object=link 1",
+      "params": {
+        "text": "https://example.org/guide"
+      }
+    },
+    {
+      "rule": "link-same-words",
+      "status": "needs-review",
+      "key": "link-same-words word/document.xml#object=link 4",
+      "params": {
+        "text": "Chapter notes",
+        "places": "2"
+      }
+    }
+  ],
+  "rules": {}
+}

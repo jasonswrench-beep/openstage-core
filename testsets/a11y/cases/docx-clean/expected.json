@@ -1,6 +1,6 @@
 {
   "id": "docx-clean",
-  "about": "A Word file with nothing to find: a title, a language, headings 1, 2, 1, a described picture, a table whose first row repeats as a header, a link that says where it goes, and grey text (the Subtle style, #767676) that just passes at 4.54 to 1.",
+  "about": "A Word file with nothing to find: a title, a language, headings 1, 2, 1, a described picture, a table with a title whose first row repeats as a header, a link that says where it goes, and grey text (the Subtle style, #767676) that just passes at 4.54 to 1.",
   "input": "clean.docx",
   "kind": "docx",
   "findings": [],

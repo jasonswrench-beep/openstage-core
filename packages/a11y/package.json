@@ -1,6 +1,6 @@
 {
   "name": "@openstage/a11y",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The OpenStage accessibility rules (A11Y-1, specs/a11y/A11Y-1.md) for a tool's editor: the rule catalogue, status words, WCAG 2.1 contrast, findings and a project's ignore and blocker settings. No dependencies.",
   "license": "Apache-2.0",
   "author": "Jason S. Wrench",

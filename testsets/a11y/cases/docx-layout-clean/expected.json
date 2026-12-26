@@ -1,0 +1,15 @@
+{
+  "id": "docx-layout-clean",
+  "about": "A picture in line with the text, a floating line marked as decorative, text of exactly 9 points, text aligned to the left in a style that is justified, and a named control.",
+  "input": "clean.docx",
+  "kind": "docx",
+  "findings": [],
+  "rules": {
+    "object-floating": "pass",
+    "text-box": "pass",
+    "text-small": "pass",
+    "text-justified": "pass",
+    "alt-missing": "pass",
+    "control-name": "pass"
+  }
+}

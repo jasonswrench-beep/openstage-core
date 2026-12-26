@@ -1,0 +1,14 @@
+{
+  "id": "docx-tables-clean",
+  "about": "Simple tables with header rows: one with a title in its properties and one empty cell, one with a caption paragraph above it.",
+  "input": "clean.docx",
+  "kind": "docx",
+  "findings": [],
+  "rules": {
+    "table-headers": "pass",
+    "table-merged": "pass",
+    "table-nested": "pass",
+    "table-blank": "pass",
+    "table-caption": "pass"
+  }
+}

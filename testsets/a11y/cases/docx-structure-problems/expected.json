@@ -1,0 +1,78 @@
+{
+  "id": "docx-structure-problems",
+  "about": "A Word file with a bold line and a large line that stand in for headings, a heading of level 7 (which also skips levels), three lists typed by hand (bullets with an empty line between two, numbers, hyphens), and two more empty paragraphs.",
+  "input": "problems.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "heading-unmarked",
+      "status": "needs-review",
+      "key": "heading-unmarked word/document.xml#object=paragraph 2",
+      "params": {
+        "text": "What to bring"
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "fail",
+      "key": "list-unmarked word/document.xml#object=paragraph 3",
+      "params": {
+        "items": "2",
+        "marker": "•"
+      }
+    },
+    {
+      "rule": "heading-unmarked",
+      "status": "needs-review",
+      "key": "heading-unmarked word/document.xml#object=paragraph 6",
+      "params": {
+        "text": "Grades"
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "fail",
+      "key": "list-unmarked word/document.xml#object=paragraph 8",
+      "params": {
+        "items": "3",
+        "marker": "1."
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "needs-review",
+      "key": "list-unmarked word/document.xml#object=paragraph 13",
+      "params": {
+        "items": "2",
+        "marker": "-"
+      }
+    },
+    {
+      "rule": "spacing-empty",
+      "status": "needs-review",
+      "key": "spacing-empty word/document.xml#object=paragraph 4",
+      "count": 3
+    },
+    {
+      "rule": "heading-deep",
+      "status": "fail",
+      "key": "heading-deep word/document.xml#object=paragraph 15",
+      "params": {
+        "level": "7"
+      }
+    },
+    {
+      "rule": "heading-order",
+      "status": "fail",
+      "key": "heading-order word/document.xml#object=paragraph 15",
+      "params": {
+        "level": "7",
+        "previous": "1",
+        "expected": "2"
+      }
+    }
+  ],
+  "rules": {
+    "headings-none": "pass"
+  }
+}

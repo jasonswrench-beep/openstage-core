@@ -431,20 +431,25 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 const drawing = (id, name, descr, uri = "http://schemas.openxmlformats.org/drawingml/2006/picture") =>
   `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="${id}" name="${name}"${descr === null ? "" : ` descr="${descr}"`}/><a:graphic><a:graphicData uri="${uri}"><pic:pic/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
 const para = (text, style = null, rpr = "") => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${text === null ? "" : `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}<w:t xml:space="preserve">${text}</w:t></w:r>`}</w:p>`;
-const docx = (body, { title }) =>
+// More parts and styles for the cases that need them: `styles` (style elements), `links` (addresses, as rId1, rId2...),
+// `settings` and `header` (the inside of those parts), `lang`.
+const docx = (body, { title, styles = "", links = [], settings = null, header = null, lang = "en-US" }) =>
   writeArchive([
     { name: "[Content_Types].xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>\n`) },
     { name: "_rels/.rels", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>\n`) },
     { name: "docProps/core.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">${title ? `<dc:title>${title}</dc:title>` : ""}<dc:creator>OpenStage test set</dc:creator></cp:coreProperties>\n`) },
-    { name: "word/styles.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="2"/></w:pPr></w:style><w:style w:type="character" w:styleId="Subtle"><w:name w:val="Subtle"/><w:rPr><w:color w:val="767676"/></w:rPr></w:style></w:styles>\n`) },
+    { name: "word/styles.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/><w:lang w:val="${lang}"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="2"/></w:pPr></w:style><w:style w:type="character" w:styleId="Subtle"><w:name w:val="Subtle"/><w:rPr><w:color w:val="767676"/></w:rPr></w:style>${styles}</w:styles>\n`) },
     { name: "word/document.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>\n`) },
+    ...(links.length ? [{ name: "word/_rels/document.xml.rels", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${links.map((t, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${t}" TargetMode="External"/>`).join("")}</Relationships>\n`) }] : []),
+    ...(settings === null ? [] : [{ name: "word/settings.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<w:settings ${W}>${settings}</w:settings>\n`) }]),
+    ...(header === null ? [] : [{ name: "word/header1.xml", data: enc(`<?xml version="1.0" encoding="UTF-8"?>\n<w:hdr ${W}>${header}</w:hdr>\n`) }]),
   ]);
-const table = (header) =>
-  `<w:tbl><w:tr>${header ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}<w:tc><w:p><w:r><w:t>Key</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Does</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Ctrl+P</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Print</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;
+const table = (header, caption = "") =>
+  `<w:tbl>${caption ? `<w:tblPr><w:tblCaption w:val="${caption}"/></w:tblPr>` : ""}<w:tr>${header ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}<w:tc><w:p><w:r><w:t>Key</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Does</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Ctrl+P</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Print</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;
 
 cases.push({
   id: "docx-clean",
-  about: "A Word file with nothing to find: a title, a language, headings 1, 2, 1, a described picture, a table whose first row repeats as a header, a link that says where it goes, and grey text (the Subtle style, #767676) that just passes at 4.54 to 1.",
+  about: "A Word file with nothing to find: a title, a language, headings 1, 2, 1, a described picture, a table with a title whose first row repeats as a header, a link that says where it goes, and grey text (the Subtle style, #767676) that just passes at 4.54 to 1.",
   build: {
     "clean.docx": () =>
       docx(
@@ -453,7 +458,7 @@ cases.push({
           drawing(1, "Picture 1", "The Print window, with the Printer list open") +
           para("Network printers", "Heading2") +
           `<w:p><w:r><w:rPr><w:rStyle w:val="Subtle"/></w:rPr><w:t>They show the room they are in.</w:t></w:r></w:p>` +
-          table(true) +
+          table(true, "Keys for printing") +
           `<w:p><w:hyperlink r:id="rId9"><w:r><w:t>The printing help pages</w:t></w:r></w:hyperlink></w:p>` +
           para("Questions", "Heading1"),
         { title: "Printing a page" },
@@ -469,7 +474,7 @@ cases.push({
 
 cases.push({
   id: "docx-problems",
-  about: "A Word file with no title; a level 3 heading after a level 1; light grey text; a picture with no description and one whose description is its name; a link that says click here; a table with no header row; an empty heading.",
+  about: "A Word file with no title; a level 3 heading after a level 1; light grey text; a picture with no description and one whose description is its name; a link that says click here; a table with no header row and no caption; an empty heading.",
   build: {
     "problems.docx": () =>
       docx(
@@ -496,9 +501,292 @@ cases.push({
       f("alt-weak", "fail", "alt-weak word/document.xml#id=2", { params: { alt: "Picture 2" } }),
       f("link-vague", "needs-review", "link-vague word/document.xml#object=link 1"),
       f("table-headers", "fail", "table-headers word/document.xml#object=table 1"),
+      f("table-caption", "needs-review", "table-caption word/document.xml#object=table 1"),
       f("heading-empty", "fail", "heading-empty word/document.xml#object=paragraph 12"),
     ],
     rules: { "page-lang": "pass", "heading-start": "pass" },
+  },
+});
+
+// How a Word file is built (section 6.3, revision 1.1): each rule has a file where it finds something and one where it
+// looks and finds nothing, with near misses.
+const DOC = "word/document.xml";
+const inPara = (n) => `${DOC}#object=paragraph ${n}`;
+const BOLD = "<w:b/>";
+const EMPTY = "<w:p/>";
+const styled = (text, ppr, rpr = "") => `<w:p><w:pPr>${ppr}</w:pPr><w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ""}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+const LISTED = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+const hyper = (id, text) => `<w:hyperlink r:id="rId${id}"><w:r><w:t>${text}</w:t></w:r></w:hyperlink>`;
+const inText = (inner) => `<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>${inner}</w:p>`;
+const cell = (text, pr = "", inner = "") => `<w:tc>${pr ? `<w:tcPr>${pr}</w:tcPr>` : ""}${inner}${text === null ? EMPTY : para(text)}</w:tc>`;
+const row = (...cells) => `<w:tr>${cells.join("")}</w:tr>`;
+const headRow = (...cells) => `<w:tr><w:trPr><w:tblHeader/></w:trPr>${cells.join("")}</w:tr>`;
+const tableOf = (caption, ...rows) => `<w:tbl>${caption ? `<w:tblPr><w:tblCaption w:val="${caption}"/></w:tblPr>` : ""}${rows.join("")}</w:tbl>`;
+const CAPTION = '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>';
+const PLAIN = "Read this part before the first class and bring your questions about it to the discussion.";
+
+cases.push({
+  id: "docx-structure-clean",
+  about: "A Word file whose structure is right, with near misses: a real list, a bold sentence, a bold caption, a bold line in a list, one line that starts with a hyphen, numbers that do not follow each other, an empty paragraph between two tables and one at the end, editing restrictions that are not turned on, and Spanish words marked as Spanish.",
+  build: {
+    "clean.docx": () =>
+      docx(
+        para("Course outline", "Heading1") +
+          para("The course runs for ten weeks and it meets on Mondays. You will read a part of the book for each class, and you will write a short answer to the question that is at the end of it.") +
+          para("Bring the book to every class.", null, BOLD) +
+          para(PLAIN) +
+          styled("Paper", LISTED, BOLD) +
+          styled("Pens", LISTED) +
+          para("- 5 is the lowest mark you can get.") +
+          para("1. This number stands alone.") +
+          para("4. So does this one.") +
+          para("Reading", "Heading2") +
+          para("Figure 1. The reading plan", "Caption") +
+          para("La biblioteca de la universidad es un lugar para los estudiantes que buscan los libros de la clase y para los que quieren leer en un lugar tranquilo. ".repeat(3).trim(), null, '<w:lang w:val="es-MX"/>') +
+          table(true, "First keys") +
+          EMPTY +
+          table(true, "Second keys") +
+          para(PLAIN) +
+          EMPTY,
+        { title: "Course outline", styles: CAPTION, settings: '<w:documentProtection w:edit="readOnly" w:enforcement="0"/>' },
+      ),
+  },
+  input: "clean.docx",
+  expected: {
+    kind: "docx",
+    findings: [],
+    rules: { "headings-none": "pass", "heading-unmarked": "pass", "heading-deep": "pass", "list-unmarked": "pass", "spacing-empty": "pass", "lang-mismatch": "pass", "access-restricted": "pass" },
+  },
+});
+
+cases.push({
+  id: "docx-structure-problems",
+  about: "A Word file with a bold line and a large line that stand in for headings, a heading of level 7 (which also skips levels), three lists typed by hand (bullets with an empty line between two, numbers, hyphens), and two more empty paragraphs.",
+  build: {
+    "problems.docx": () =>
+      docx(
+        para("Course outline", "Heading1") + // 1
+          para("What to bring", null, BOLD) + // 2
+          para("• Paper") + // 3
+          EMPTY + // 4
+          para("• Pens") + // 5
+          para("Grades", null, '<w:sz w:val="28"/>') + // 6
+          para(PLAIN) + // 7
+          para("1. Write the draft") + // 8
+          para("2. Send the draft") + // 9
+          para("3. Read the comments") + // 10
+          EMPTY + // 11
+          EMPTY + // 12
+          para("- Mondays") + // 13
+          para("- Fridays") + // 14
+          styled("Late work", '<w:outlineLvl w:val="6"/>') + // 15
+          para(PLAIN), // 16
+        { title: "Course outline" },
+      ),
+  },
+  input: "problems.docx",
+  expected: {
+    kind: "docx",
+    findings: [
+      f("heading-unmarked", "needs-review", `heading-unmarked ${inPara(2)}`, { params: { text: "What to bring" } }),
+      f("list-unmarked", "fail", `list-unmarked ${inPara(3)}`, { params: { items: "2", marker: "•" } }),
+      f("heading-unmarked", "needs-review", `heading-unmarked ${inPara(6)}`, { params: { text: "Grades" } }),
+      f("list-unmarked", "fail", `list-unmarked ${inPara(8)}`, { params: { items: "3", marker: "1." } }),
+      f("list-unmarked", "needs-review", `list-unmarked ${inPara(13)}`, { params: { items: "2", marker: "-" } }),
+      f("spacing-empty", "needs-review", `spacing-empty ${inPara(4)}`, { count: 3 }),
+      f("heading-deep", "fail", `heading-deep ${inPara(15)}`, { params: { level: "7" } }),
+      f("heading-order", "fail", `heading-order ${inPara(15)}`, { params: { level: "7", previous: "1", expected: "2" } }),
+    ],
+    rules: { "headings-none": "pass" },
+  },
+});
+
+cases.push({
+  id: "docx-no-headings",
+  about: "A Word file of 12 paragraphs with no heading, set to English although it is in Spanish, with editing restricted.",
+  build: {
+    "plain.docx": () =>
+      docx(Array.from({ length: 12 }, () => para("La biblioteca de la universidad es un lugar para los estudiantes que buscan los libros de la clase.")).join(""), {
+        title: "La biblioteca",
+        settings: '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>',
+      }),
+  },
+  input: "plain.docx",
+  expected: {
+    kind: "docx",
+    findings: [
+      f("headings-none", "fail", `headings-none ${DOC}`, { params: { paragraphs: "12" } }),
+      f("lang-mismatch", "needs-review", "lang-mismatch word/styles.xml", { params: { lang: "en-US", found: "Spanish" } }),
+      f("access-restricted", "needs-review", "access-restricted word/settings.xml"),
+    ],
+    rules: { "heading-start": "not-applicable" },
+  },
+});
+
+cases.push({
+  id: "docx-short",
+  about: "A Word file of 11 paragraphs with no heading: one under the number that fails, so it needs review.",
+  build: { "short.docx": () => docx(para(PLAIN).repeat(11), { title: "A short note" }) },
+  input: "short.docx",
+  expected: { kind: "docx", findings: [f("headings-none", "needs-review", `headings-none ${DOC}`, { variant: "short", params: { paragraphs: "11" } })], rules: {} },
+});
+
+cases.push({
+  id: "docx-links-clean",
+  about: "Links that say where they go; two with the same words that go to the same page (one address ends with a slash); an e-mail address.",
+  build: {
+    "clean.docx": () =>
+      docx(para("Links", "Heading1") + inText(hyper(1, "The style guide")) + inText(hyper(2, "the style guide")) + inText(hyper(3, "help@example.org")), {
+        title: "Links",
+        links: ["https://example.org/guide", "https://example.org/guide/", "mailto:help@example.org"],
+      }),
+  },
+  input: "clean.docx",
+  expected: { kind: "docx", findings: [], rules: { "link-address": "pass", "link-same-words": "pass", "link-vague": "pass", "link-name": "pass" } },
+});
+
+cases.push({
+  id: "docx-links-problems",
+  about: "A link that shows its address, and three links with the same words that go to two pages.",
+  build: {
+    "problems.docx": () =>
+      docx(para("Links", "Heading1") + inText(hyper(1, "https://example.org/guide")) + inText(hyper(1, "Chapter notes")) + inText(hyper(1, "Chapter notes")) + inText(hyper(2, "Chapter notes")), {
+        title: "Links",
+        links: ["https://example.org/guide", "https://example.org/other"],
+      }),
+  },
+  input: "problems.docx",
+  expected: {
+    kind: "docx",
+    findings: [
+      f("link-address", "needs-review", `link-address ${DOC}#object=link 1`, { params: { text: "https://example.org/guide" } }),
+      f("link-same-words", "needs-review", `link-same-words ${DOC}#object=link 4`, { params: { text: "Chapter notes", places: "2" } }),
+    ],
+    rules: {},
+  },
+});
+
+cases.push({
+  id: "docx-tables-clean",
+  about: "Simple tables with header rows: one with a title in its properties and one empty cell, one with a caption paragraph above it.",
+  build: {
+    "clean.docx": () =>
+      docx(
+        para("Tables", "Heading1") +
+          tableOf("Grades", headRow(cell("Work"), cell("Points")), row(cell("Essay"), cell("40")), row(cell("Quiz"), cell(null))) +
+          para("Table 2. Dates", "Caption") +
+          tableOf("", headRow(cell("Work"), cell("Due")), row(cell("Essay"), cell("Monday"))) +
+          para(PLAIN),
+        { title: "Tables", styles: CAPTION },
+      ),
+  },
+  input: "clean.docx",
+  expected: { kind: "docx", findings: [], rules: { "table-headers": "pass", "table-merged": "pass", "table-nested": "pass", "table-blank": "pass", "table-caption": "pass" } },
+});
+
+cases.push({
+  id: "docx-tables-problems",
+  about: "Table 1 has a cell across two columns; table 2 has cells merged downwards, which are not empty cells; table 3 has an empty row and an empty column; table 4 holds table 5; table 6 has no caption.",
+  build: {
+    "problems.docx": () =>
+      docx(
+        para("Tables", "Heading1") +
+          tableOf("One", headRow(cell("Work"), cell("Points")), row(cell("Essay and quiz", '<w:gridSpan w:val="2"/>'))) +
+          para(PLAIN) +
+          tableOf("Two", headRow(cell("Week"), cell("Work")), row(cell("First", '<w:vMerge w:val="restart"/>'), cell("Essay")), row(cell(null, "<w:vMerge/>"), cell("Quiz"))) +
+          para(PLAIN) +
+          tableOf("Three", headRow(cell("Work"), cell(null), cell("Points")), row(cell(null), cell(null), cell(null)), row(cell("Essay"), cell(null), cell("40"))) +
+          para(PLAIN) +
+          tableOf("Four", headRow(cell("Work"), cell("Parts")), row(cell("Essay"), cell("Two parts", "", tableOf("Five", headRow(cell("Part"), cell("Points")), row(cell("Draft"), cell("10")))))) +
+          para(PLAIN) +
+          tableOf("", headRow(cell("Work"), cell("Due")), row(cell("Essay"), cell("Monday"))) +
+          para(PLAIN),
+        { title: "Tables" },
+      ),
+  },
+  input: "problems.docx",
+  expected: {
+    kind: "docx",
+    findings: [
+      f("table-merged", "needs-review", `table-merged ${DOC}#object=table 1`),
+      f("table-merged", "needs-review", `table-merged ${DOC}#object=table 2`),
+      f("table-blank", "needs-review", `table-blank ${DOC}#object=table 3`, { params: { blank: "an empty row and an empty column" } }),
+      f("table-nested", "needs-review", `table-nested ${DOC}#object=table 5`),
+      f("table-caption", "needs-review", `table-caption ${DOC}#object=table 6`),
+    ],
+    rules: { "table-headers": "pass" },
+  },
+});
+
+const WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const object = (id, name, { kind = "inline", descr = null, uri = "http://schemas.openxmlformats.org/drawingml/2006/picture", inside = "<pic:pic/>", ext = "" } = {}) =>
+  `<w:drawing><wp:${kind}><wp:docPr id="${id}" name="${name}"${descr === null ? "" : ` descr="${descr}"`}>${ext}</wp:docPr><a:graphic><a:graphicData uri="${uri}">${inside}</a:graphicData></a:graphic></wp:${kind}></w:drawing>`;
+const DECORATIVE = '<a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst>';
+const VIDEO = '<a:extLst><a:ext uri="{C809E66F-F1BF-436E-b5F7-EEA9579F0CBA}"><wp15:webVideoPr xmlns:wp15="http://schemas.microsoft.com/office/word/2012/wordprocessingDrawing" embeddedHtml="video" h="270" w="480"/></a:ext></a:extLst>';
+const alone = (inner) => `<w:p><w:r>${inner}</w:r></w:p>`;
+const both = (now, before) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps">${now}</mc:Choice><mc:Fallback>${before}</mc:Fallback></mc:AlternateContent>`;
+const control = (alias, kind) => `<w:sdt><w:sdtPr>${alias ? `<w:alias w:val="${alias}"/>` : ""}<w:${kind}/></w:sdtPr><w:sdtContent>${para("Choose one")}</w:sdtContent></w:sdt>`;
+
+cases.push({
+  id: "docx-layout-clean",
+  about: "A picture in line with the text, a floating line marked as decorative, text of exactly 9 points, text aligned to the left in a style that is justified, and a named control.",
+  build: {
+    "clean.docx": () =>
+      docx(
+        para("Layout", "Heading1") +
+          alone(object(1, "Picture 1", { descr: "The library's front door" })) +
+          alone(object(2, "Line 2", { kind: "anchor", ext: DECORATIVE, uri: WPS, inside: "" })) +
+          para(PLAIN, null, '<w:sz w:val="18"/>') +
+          styled(PLAIN, '<w:pStyle w:val="Even"/><w:jc w:val="left"/>') +
+          control("Term", "dropDownList"),
+        { title: "Layout", styles: '<w:style w:type="paragraph" w:styleId="Even"><w:name w:val="Even"/><w:pPr><w:jc w:val="both"/></w:pPr></w:style>' },
+      ),
+  },
+  input: "clean.docx",
+  expected: {
+    kind: "docx",
+    findings: [],
+    rules: { "object-floating": "pass", "text-box": "pass", "text-small": "pass", "text-justified": "pass", "alt-missing": "pass", "control-name": "pass" },
+  },
+});
+
+cases.push({
+  id: "docx-layout-problems",
+  about: "A floating picture; a text box, with the copy Word keeps for older versions (which is not reported again); a shape and a group with no description; two paragraphs of 8.5 points; justified text from a style; an online video; a control with no name; and a page header, which is not checked.",
+  build: {
+    "problems.docx": () =>
+      docx(
+        para("Layout", "Heading1") + // 1
+          alone(object(1, "Picture 1", { kind: "anchor", descr: "The library's front door" })) + // 2
+          // 3, with the text box's own paragraph 4 and the older copy's 5
+          alone(both(object(2, "Text Box 2", { kind: "anchor", uri: WPS, inside: `<wps:wsp xmlns:wps="${WPS}"><wps:txbx><w:txbxContent>${para("Office hours are on Monday")}</w:txbxContent></wps:txbx></wps:wsp>` }), `<w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="box"><v:textbox><w:txbxContent>${para("Office hours are on Monday")}</w:txbxContent></v:textbox></v:shape></w:pict>`)) +
+          alone(object(3, "Arrow 3", { uri: WPS, inside: "" })) + // 6
+          alone(object(4, "Group 4", { uri: "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup", inside: "" })) + // 7
+          para(PLAIN, null, '<w:sz w:val="17"/>') + // 8
+          para(PLAIN, null, '<w:sz w:val="17"/>') + // 9
+          styled(PLAIN, '<w:pStyle w:val="Even"/>') + // 10
+          alone(object(5, "Video 5", { descr: "A tour of the library", ext: VIDEO })) + // 11
+          control("", "dropDownList") +
+          para(PLAIN),
+        { title: "Layout", header: para("Course 101"), styles: '<w:style w:type="paragraph" w:styleId="Even"><w:name w:val="Even"/><w:pPr><w:jc w:val="both"/></w:pPr></w:style>' },
+      ),
+  },
+  input: "problems.docx",
+  expected: {
+    kind: "docx",
+    findings: [
+      f("object-floating", "needs-review", `object-floating ${DOC}#id=1`),
+      f("text-box", "needs-review", `text-box ${DOC}#id=2`, { params: { text: "Office hours are on Monday" } }),
+      f("alt-missing", "fail", `alt-missing ${DOC}#id=3`),
+      f("alt-missing", "fail", `alt-missing ${DOC}#id=4`),
+      f("text-small", "needs-review", `text-small ${inPara(8)}`, { count: 2, params: { size: "8.5" } }),
+      f("text-justified", "needs-review", `text-justified ${inPara(10)}`),
+      f("captions-missing", "needs-review", `captions-missing ${DOC}#id=5`, { variant: "embedded" }),
+      f("control-name", "fail", `control-name ${DOC}#object=control 1`, { params: { role: "drop-down list" } }),
+    ],
+    rules: {},
+    checklist: ["reading-order", "color-only", "alt-meaning", "captions-accuracy", "flashing"],
+    limits: ["Headers, footers, footnotes and endnotes were not checked."],
   },
 });
 

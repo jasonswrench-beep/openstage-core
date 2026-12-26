@@ -1,0 +1,33 @@
+{
+  "id": "docx-no-headings",
+  "about": "A Word file of 12 paragraphs with no heading, set to English although it is in Spanish, with editing restricted.",
+  "input": "plain.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "headings-none",
+      "status": "fail",
+      "key": "headings-none word/document.xml",
+      "params": {
+        "paragraphs": "12"
+      }
+    },
+    {
+      "rule": "lang-mismatch",
+      "status": "needs-review",
+      "key": "lang-mismatch word/styles.xml",
+      "params": {
+        "lang": "en-US",
+        "found": "Spanish"
+      }
+    },
+    {
+      "rule": "access-restricted",
+      "status": "needs-review",
+      "key": "access-restricted word/settings.xml"
+    }
+  ],
+  "rules": {
+    "heading-start": "not-applicable"
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "id": "docx-layout-problems",
+  "about": "A floating picture; a text box, with the copy Word keeps for older versions (which is not reported again); a shape and a group with no description; two paragraphs of 8.5 points; justified text from a style; an online video; a control with no name; and a page header, which is not checked.",
+  "input": "problems.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "object-floating",
+      "status": "needs-review",
+      "key": "object-floating word/document.xml#id=1"
+    },
+    {
+      "rule": "text-box",
+      "status": "needs-review",
+      "key": "text-box word/document.xml#id=2",
+      "params": {
+        "text": "Office hours are on Monday"
+      }
+    },
+    {
+      "rule": "alt-missing",
+      "status": "fail",
+      "key": "alt-missing word/document.xml#id=3"
+    },
+    {
+      "rule": "alt-missing",
+      "status": "fail",
+      "key": "alt-missing word/document.xml#id=4"
+    },
+    {
+      "rule": "text-small",
+      "status": "needs-review",
+      "key": "text-small word/document.xml#object=paragraph 8",
+      "count": 2,
+      "params": {
+        "size": "8.5"
+      }
+    },
+    {
+      "rule": "text-justified",
+      "status": "needs-review",
+      "key": "text-justified word/document.xml#object=paragraph 10"
+    },
+    {
+      "rule": "captions-missing",
+      "status": "needs-review",
+      "key": "captions-missing word/document.xml#id=5",
+      "variant": "embedded"
+    },
+    {
+      "rule": "control-name",
+      "status": "fail",
+      "key": "control-name word/document.xml#object=control 1",
+      "params": {
+        "role": "drop-down list"
+      }
+    }
+  ],
+  "rules": {},
+  "checklist": [
+    "reading-order",
+    "color-only",
+    "alt-meaning",
+    "captions-accuracy",
+    "flashing"
+  ],
+  "limits": [
+    "Headers, footers, footnotes and endnotes were not checked."
+  ]
+}
