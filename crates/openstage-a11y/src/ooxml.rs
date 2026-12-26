@@ -24,7 +24,7 @@ pub(crate) fn rel_target(zip: &Zip, rels: &str, source_dir: &str, kind_suffix: &
         .and_then(|t| resolve(source_dir, t))
 }
 
-fn rels_map(zip: &Zip, rels: &str, source_dir: &str) -> BTreeMap<String, String> {
+pub(crate) fn rels_map(zip: &Zip, rels: &str, source_dir: &str) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     if let Some(d) = xml(zip, rels) {
         for r in d.find_all("relationship") {

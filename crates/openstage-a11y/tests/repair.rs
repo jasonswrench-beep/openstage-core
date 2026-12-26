@@ -194,6 +194,26 @@ fn a_typed_list_keeps_its_numbers_and_gets_the_parts_it_needs() {
 }
 
 #[test]
+fn a_file_with_no_styles_is_given_them() {
+    let mut z = BTreeMap::new();
+    let ns = "xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"";
+    let office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    z.insert("[Content_Types].xml".to_string(), format!("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Override PartName=\"/{DOC}\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"));
+    z.insert("_rels/.rels".to_string(), format!("<Relationships {ns}><Relationship Id=\"rId1\" Type=\"{office}/officeDocument\" Target=\"{DOC}\"/></Relationships>"));
+    z.insert(DOC.to_string(), format!("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{}{}</w:body></w:document>", p("", "Grading"), p("", "Every week has one reading.")));
+    let empty = [&b"PK\x05\x06"[..], &[0; 18][..]].concat();
+    let bytes = Zip::open(&empty).unwrap().with_changed(&z.into_iter().map(|(n, t)| (n, t.into_bytes())).collect()).unwrap();
+    let found = offers("a.docx", &bytes, &Default::default()).unwrap().offers;
+    let lang = found.iter().find(|o| o.rule == "page-lang").unwrap();
+    let r = fix(&bytes, &[Choice::answer(&lang.id, "en-US")], false);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert!(!rules(&r.after).contains(&"page-lang"));
+    assert!(text(&r.bytes, "word/styles.xml").contains("<w:lang w:val=\"en-US\"/>"));
+    assert!(text(&r.bytes, "[Content_Types].xml").contains("PartName=\"/word/styles.xml\""));
+    assert!(text(&r.bytes, "word/_rels/document.xml.rels").contains("Target=\"styles.xml\""));
+}
+
+#[test]
 fn a_heading_takes_those_under_it_along() {
     let h = |l: u8, t: &str| p(&format!("<w:outlineLvl w:val=\"{}\"/>", l - 1), t);
     let bytes = made(&[h(1, "A"), h(3, "B"), h(5, "C"), h(4, "D"), h(2, "E"), h(3, "F")].concat(), &[]);
