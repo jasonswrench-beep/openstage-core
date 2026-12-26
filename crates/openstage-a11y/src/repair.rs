@@ -701,10 +701,22 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
+    /// The file's styles, added when it has none, as some programs that write Word files leave them out.
+    fn styles(&mut self) -> Outcome<&mut Tree> {
+        let path = format!("{}/styles.xml", self.folder);
+        if !self.zip.has(&path) && !self.parts.contains_key(&path) {
+            let rels = format!("{}/_rels/{}.rels", self.folder, self.file.main.rsplit('/').next().unwrap_or("document.xml"));
+            if rel_target(&self.zip, &rels, &self.folder, "/styles").is_some() {
+                return Err("Its styles are kept in an unusual place; make this change in Word.".into());
+            }
+            self.add_part(&path, &format!("<w:styles xmlns:w=\"{W}\"></w:styles>"), "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml", &rels, "styles.xml", &format!("{OFFICE}/styles"))?;
+        }
+        self.part_to_change(&path)
+    }
+
     /// The id of Word's own style for a heading level, added when the file does not have it.
     fn heading_style(&mut self, level: u8) -> Outcome<String> {
-        let path = format!("{}/styles.xml", self.folder);
-        let t = self.part_to_change(&path)?;
+        let t = self.styles()?;
         let wanted = format!("heading {level}");
         let styles: Vec<usize> = t.all("w:style");
         let named = |t: &Tree, s: usize| t.child(s, "w:name").and_then(|n| t.attr(n, "w:val")).unwrap_or_default();
@@ -1079,8 +1091,7 @@ impl<'a> Job<'a> {
 
     /// Sets the language new text and unmarked text has. With `old`, text marked as being in that language changes too.
     fn set_language(&mut self, lang: &str, old: Option<&str>) -> Outcome<()> {
-        let path = format!("{}/styles.xml", self.folder);
-        let t = self.part_to_change(&path)?;
+        let t = self.styles()?;
         let root = t.root();
         let defaults = t.child(root, "w:docDefaults").unwrap_or_else(|| {
             let first = t.kids(root).next();

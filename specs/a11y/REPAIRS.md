@@ -26,7 +26,7 @@ It refuses a file with a digital signature, which any change would break, and a 
 | Rule | Tier | What it does |
 |---|---|---|
 | `page-title` | automatic when a heading gives the title, else guided (the file's name) | Writes the title in the document's properties. |
-| `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly (`en_US`), else guided | Sets the default language. |
+| `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly (`en_US`), else guided | Sets the default language. A file that has no styles is given them. |
 | `lang-mismatch` | guided | Sets the default language, and the language of text marked as being in the wrong one. |
 | `heading-unmarked` | guided | Gives the line Word's own heading style. The look set on the words themselves stays. A style the file does not have is added. Any other line can be made a heading the same way, by its number. |
 | `heading-start`, `heading-order` | guided | Moves the heading to the level that follows, and the headings under it by as many levels. |
