@@ -1,9 +1,12 @@
-# What campus accessibility checkers look for in a Word file
+# What campus accessibility checkers look for
 
 Checked 2026-12-26 against what each maker or campus publishes. OpenStage Access is meant to leave a Word file that these
-checkers accept, so each of their published checks has an A11Y-1 rule here, or a reason why not. **This is a map of
+checkers accept, and to report on slides and web pages, so each of their published checks has an A11Y-1 rule here, or a reason
+why not. **This is a map of
 published checks, not a promise of the same score**: nobody outside can see how a checker decides, and only uploading a
 file shows what it says.
+
+## A Word file
 
 | What is checked | Ally | YuJa Panorama | Accessibility+ (D2L) | Microsoft Word | A11Y-1 rule |
 |---|---|---|---|---|---|
@@ -30,6 +33,62 @@ file shows what it says.
 | Old file format | | Off by default | | | Not checked: only .docx is read |
 
 Accessibility+ publishes groups of checks, not single ones, so "Yes" there means that the group names it.
+
+## A PowerPoint file
+
+| What is checked | Ally | YuJa Panorama | A11Y-1 rule |
+|---|---|---|---|
+| Description on pictures | Major | Major | `alt-missing`, `alt-weak` |
+| Contrast | Major | Major | `contrast-text` (not in tables, charts and diagrams) |
+| Slide titles | Major, as headings: one title for each 7 slides | Major | `slide-title` (every slide), `slide-title-same` |
+| Document title | | Major | `page-title` |
+| Table with no header row | Major | Major | `table-headers`; also `table-merged` |
+| Transitions | | Major | `slide-transition` (any effect or timing needs review; YuJa does not say which it counts) |
+| Link words | | Minor | `link-vague`, `link-address` |
+| Language not set, or the wrong one | Minor | Minor | `page-lang`, `lang-mismatch` |
+| Text under 9 points | | Minor | `text-small` |
+| Reading order | | Minor | A person checks it (`reading-order`) |
+| Damaged or protected with a password | Severe | Severe | The engine says that it cannot check the file, and why |
+| Old file format | | Off by default | Not checked: only .pptx is read |
+
+## A web page
+
+Ally publishes no weight for some of its checks; those say "Yes".
+
+| What is checked | Ally | YuJa Panorama | A11Y-1 rule |
+|---|---|---|---|
+| Description on pictures; not a placeholder or a file name | Major | Major | `alt-missing`, `alt-weak` |
+| Description over 120 characters | | Major | `alt-long` |
+| Description repeats the link's or button's words | Major | | `alt-repeats` |
+| Decorative picture in a link or button with no words | | Minor | `link-name`, `control-name` |
+| Contrast | Major | Major | `contrast-text` |
+| No headings; first heading not level 1; empty heading | Major | Major (no headings) | `headings-none`, `heading-start`, `heading-empty` |
+| Heading levels skipped; deeper than 6 | Minor | Minor | `heading-order`, `heading-deep` |
+| Heading over 120 characters | | Minor | `heading-long` |
+| More than 3,000 words | | Minor | `page-long` |
+| Table with no header cells; with no content; with no caption | Major | Major | `table-headers`, `table-empty`, `table-caption` |
+| Caption typed as a cell | Major | | `table-caption` (variant `cell`) |
+| Header cells with no scope | Major, in large tables | Major | `table-scope` |
+| Link words | Minor | Minor | `link-name`, `link-vague`, `link-address` |
+| Two links side by side to one place | | Minor | `link-adjacent` |
+| Text under 9 points | | Minor | `text-small` |
+| Typed lists | | Minor | `list-unmarked` |
+| List items outside lists, and other things in them | Yes; Minor for description lists | Severe | `list-structure` |
+| Zoom turned off | Yes, up to 5 times | Severe | `zoom-blocked` |
+| Video captions; audio description | Major | Major (captions) | `captions-missing`, `audio-description` (a person looks at embedded players) |
+| Labels on fields; names on buttons | Major | Major (buttons) | `control-name`, `control-label`, `group-unnamed` |
+| Title on frames | Yes | Major | `frame-title` |
+| Page title; language, on the page and its parts | Minor for language | Off by default | `page-title`, `page-lang`, `lang-part` |
+| An id or an access key used twice | Yes | Major | `id-duplicate`, `accesskey-duplicate` |
+| Outdated elements | | Major | `tag-outdated` |
+| ARIA roles and attributes | Yes | | `role-unknown`, `aria-unknown`, `aria-required`, `id-reference` |
+| Order of the Tab key; main part; a way past navigation | Yes | | `focus-order`, `landmark-main`, `bypass-blocks` |
+
+**Not covered for web pages**: the size of things to press (YuJa, Major), since the engine does not lay a page out; links that
+no longer work (YuJa, off by default), since it never goes online; picture maps made by a server; which ARIA attributes and
+values each role allows; a table header over 120 characters (YuJa, Minor); and whether captions were made by a person.
+
+## Other checkers
 
 - **UDOIT** (Canvas) reads uploaded Word, PowerPoint, Excel and PDF files. Its pages name missing descriptions in Word and
   PowerPoint files and do not list the rest by file type.

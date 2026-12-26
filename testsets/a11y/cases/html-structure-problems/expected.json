@@ -1,0 +1,128 @@
+{
+  "id": "html-structure-problems",
+  "about": "A heading and a description of 121 characters; a level 7 heading; an item outside a list, a list with a paragraph in it and a term outside a description list; a list typed in paragraphs, one typed with line breaks, and one typed with hyphens (needs review); a table with no caption, one whose first row is its title, and one with no content; a language written with an underscore on a paragraph; text of 11 pixels, twice (8.2 points); and a center element.",
+  "input": "problems.html",
+  "findings": [
+    {
+      "rule": "heading-long",
+      "status": "needs-review",
+      "key": "heading-long problems.html#id=long",
+      "params": {
+        "length": "121"
+      }
+    },
+    {
+      "rule": "alt-long",
+      "status": "needs-review",
+      "key": "alt-long problems.html#id=longalt",
+      "params": {
+        "length": "121"
+      }
+    },
+    {
+      "rule": "heading-deep",
+      "status": "fail",
+      "key": "heading-deep problems.html#id=seven",
+      "params": {
+        "level": "7"
+      }
+    },
+    {
+      "rule": "list-structure",
+      "status": "fail",
+      "key": "list-structure problems.html#id=loose"
+    },
+    {
+      "rule": "list-structure",
+      "status": "fail",
+      "key": "list-structure problems.html#id=wrong",
+      "variant": "child",
+      "params": {
+        "element": "p"
+      }
+    },
+    {
+      "rule": "list-structure",
+      "status": "fail",
+      "key": "list-structure problems.html#id=term",
+      "variant": "term",
+      "params": {
+        "element": "dt"
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "fail",
+      "key": "list-unmarked problems.html#id=typed",
+      "params": {
+        "items": "2",
+        "marker": "1."
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "fail",
+      "key": "list-unmarked problems.html#id=lines",
+      "params": {
+        "items": "3",
+        "marker": "a)"
+      }
+    },
+    {
+      "rule": "list-unmarked",
+      "status": "needs-review",
+      "key": "list-unmarked problems.html#id=hyphens",
+      "params": {
+        "items": "2",
+        "marker": "-"
+      }
+    },
+    {
+      "rule": "table-caption",
+      "status": "needs-review",
+      "key": "table-caption problems.html#id=plain"
+    },
+    {
+      "rule": "table-caption",
+      "status": "needs-review",
+      "key": "table-caption problems.html#id=titled",
+      "variant": "cell"
+    },
+    {
+      "rule": "table-empty",
+      "status": "fail",
+      "key": "table-empty problems.html#id=empty"
+    },
+    {
+      "rule": "table-headers",
+      "status": "fail",
+      "key": "table-headers problems.html#id=empty"
+    },
+    {
+      "rule": "lang-part",
+      "status": "fail",
+      "key": "lang-part problems.html#id=lang",
+      "params": {
+        "lang": "fr_FR"
+      }
+    },
+    {
+      "rule": "text-small",
+      "status": "needs-review",
+      "key": "text-small problems.html#id=tiny",
+      "count": 2,
+      "params": {
+        "size": "8.2"
+      }
+    },
+    {
+      "rule": "tag-outdated",
+      "status": "needs-review",
+      "key": "tag-outdated problems.html#id=old",
+      "params": {
+        "element": "center"
+      }
+    }
+  ],
+  "rules": {}
+}

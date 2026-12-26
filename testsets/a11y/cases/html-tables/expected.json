@@ -1,15 +1,24 @@
 {
   "id": "html-tables",
-  "about": "Tables: one with no header cells fails; one with th, one with scope, a layout table (role=presentation) and a table of one row are fine or not checked.",
+  "about": "Tables: one with no header cells fails; one with th but no scope needs review; one with scope, a layout table (role=presentation) and a table of one row are fine or not checked.",
   "input": "tables.html",
   "findings": [
     {
       "rule": "table-headers",
       "status": "fail",
       "key": "table-headers tables.html#id=bare"
+    },
+    {
+      "rule": "table-scope",
+      "status": "needs-review",
+      "key": "table-scope tables.html#id=good",
+      "params": {
+        "cells": "2"
+      }
     }
   ],
   "rules": {
-    "table-headers": "fail"
+    "table-headers": "fail",
+    "table-caption": "pass"
   }
 }

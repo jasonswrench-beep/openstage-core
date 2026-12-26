@@ -1,0 +1,21 @@
+{
+  "id": "pptx-look-clean",
+  "about": "Slides that look like problems and are not: white words over a dark rectangle that holds them, also in a group with its own measure; dark blue words and a link in the theme's colours; text of exactly 9 points; a real list; two different titles; a transition with no effect; a group that is described, with a picture that is not; an empty text box; and a table with no merged cells.",
+  "input": "clean.pptx",
+  "kind": "pptx",
+  "findings": [],
+  "rules": {
+    "contrast-text": "pass",
+    "text-small": "pass",
+    "link-address": "pass",
+    "list-unmarked": "pass",
+    "slide-title-same": "pass",
+    "slide-transition": "pass",
+    "table-merged": "pass",
+    "alt-missing": "pass",
+    "slide-title": "pass"
+  },
+  "limits": [
+    "Text in tables, charts and diagrams was not checked for contrast or size."
+  ]
+}

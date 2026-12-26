@@ -80,14 +80,14 @@ pub fn lang_tag_ok(tag: &str) -> bool {
     first_ok && parts[1..].iter().all(|p| (1..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-struct Ctx<'a> {
-    file: &'a str,
-    dom: &'a Dom,
-    light: Vec<Option<Style>>,
+pub(crate) struct Ctx<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) dom: &'a Dom,
+    pub(crate) light: Vec<Option<Style>>,
 }
 
 impl<'a> Ctx<'a> {
-    fn at(&self, n: usize) -> Where {
+    pub(crate) fn at(&self, n: usize) -> Where {
         Where {
             file: Some(self.file.to_string()),
             id: self.dom.attr(n, "id").filter(|s| !s.is_empty()).map(str::to_string),
@@ -97,16 +97,16 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn hidden(&self, n: usize) -> bool {
+    pub(crate) fn hidden(&self, n: usize) -> bool {
         self.light.get(n).and_then(|s| s.as_ref()).map_or(false, |s| s.hidden) || self.dom.has_ancestor(n, "template") || self.dom.has_ancestor(n, "head")
     }
 
-    fn aria_hidden(&self, n: usize) -> bool {
+    pub(crate) fn aria_hidden(&self, n: usize) -> bool {
         std::iter::once(n).chain(self.dom.ancestors(n)).any(|a| self.dom.attr(a, "aria-hidden").map_or(false, |v| v.trim() == "true"))
     }
 
     /// Hidden from everyone, or from screen readers.
-    fn out_of_reach(&self, n: usize) -> bool {
+    pub(crate) fn out_of_reach(&self, n: usize) -> bool {
         self.hidden(n) || self.aria_hidden(n)
     }
 
@@ -122,7 +122,7 @@ impl<'a> Ctx<'a> {
 
     /// The text a screen reader would take from an element's content: text, pictures' descriptions, the names of
     /// children that have one; hidden and `aria-hidden` children are left out.
-    fn content_text(&self, n: usize, depth: u32) -> String {
+    pub(crate) fn content_text(&self, n: usize, depth: u32) -> String {
         if depth > 40 {
             return String::new();
         }
@@ -165,7 +165,7 @@ impl<'a> Ctx<'a> {
         squash(&s)
     }
 
-    fn labels_of(&self, n: usize, ids: &BTreeMap<String, usize>) -> String {
+    pub(crate) fn labels_of(&self, n: usize, ids: &BTreeMap<String, usize>) -> String {
         let mut parts = Vec::new();
         if let Some(id) = self.dom.attr(n, "id") {
             for l in self.dom.find_all("label") {
@@ -184,7 +184,7 @@ impl<'a> Ctx<'a> {
     /// An element's accessible name, by the main steps of the accessible name computation: `aria-labelledby`,
     /// `aria-label`, the element's own way (alt, label, legend, value), its content when its role takes the name from
     /// content, then `title` and `placeholder`.
-    fn name(&self, n: usize, ids: &BTreeMap<String, usize>) -> String {
+    pub(crate) fn name(&self, n: usize, ids: &BTreeMap<String, usize>) -> String {
         let dom = self.dom;
         if let Some(refs) = dom.attr(n, "aria-labelledby") {
             let t: Vec<String> = refs.split_whitespace().filter_map(|r| ids.get(r)).map(|&e| self.content_text(e, 0)).collect();
@@ -241,7 +241,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// What to call the thing a finding is about.
-fn what_of(dom: &Dom, n: usize) -> String {
+pub(crate) fn what_of(dom: &Dom, n: usize) -> String {
     let name = dom.name(n).unwrap_or("element");
     if let Some(role) = dom.attr(n, "role").and_then(|r| r.split_whitespace().next()) {
         return match role {
@@ -475,7 +475,7 @@ pub fn check_page(file: &str, dom: &Dom, sheet: &Sheet, kind: PageKind, c: &mut 
         }
         if name == "iframe" {
             let src = dom.attr(n, "src").unwrap_or("").to_ascii_lowercase();
-            if ["youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com", "player.", "/embed/", "kaltura", "wistia"].iter().any(|h| src.contains(h)) {
+            if ["youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com", "player.", "/embed/", "kaltura", "wistia", "panopto", "yuja.com", "instructuremedia"].iter().any(|h| src.contains(h)) {
                 video = true;
                 c.check("captions-missing");
                 c.found(Finding::new("captions-missing", Status::NeedsReview, Some("embedded"), cx.at(n), &[]));
@@ -584,6 +584,7 @@ pub fn check_page(file: &str, dom: &Dom, sheet: &Sheet, kind: PageKind, c: &mut 
             c.found(Finding::new("bypass-blocks", Status::Fail, None, body_at, &[]));
         }
         outline_rules(outline, c);
+        crate::web::check(&cx, &ids, outline, c);
     }
 
     // 2.4.7: style rules that take the focus outline away.

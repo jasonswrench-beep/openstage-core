@@ -1,0 +1,95 @@
+{
+  "id": "html-controls-problems",
+  "about": "Two links side by side to one page; a link that shows its address; a picture described in the words of its link; a frame with no title and two with the same one; an access key used twice; a misspelt ARIA attribute; a custom check box with no state; a field named only by its placeholder; two radio buttons with no group; an object with no name; and a Panopto video, whose captions cannot be seen.",
+  "input": "problems.html",
+  "findings": [
+    {
+      "rule": "link-adjacent",
+      "status": "needs-review",
+      "key": "link-adjacent problems.html#id=next"
+    },
+    {
+      "rule": "link-address",
+      "status": "needs-review",
+      "key": "link-address problems.html#id=address",
+      "params": {
+        "text": "https://example.org/guide"
+      }
+    },
+    {
+      "rule": "alt-repeats",
+      "status": "needs-review",
+      "key": "alt-repeats problems.html#id=again",
+      "params": {
+        "alt": "Choose a printer"
+      }
+    },
+    {
+      "rule": "frame-title",
+      "status": "fail",
+      "key": "frame-title problems.html#id=bare"
+    },
+    {
+      "rule": "frame-title",
+      "status": "needs-review",
+      "key": "frame-title problems.html#id=same",
+      "variant": "same",
+      "params": {
+        "count": "2",
+        "title": "Hours"
+      }
+    },
+    {
+      "rule": "accesskey-duplicate",
+      "status": "needs-review",
+      "key": "accesskey-duplicate problems.html#id=key",
+      "params": {
+        "key": "p",
+        "count": "2"
+      }
+    },
+    {
+      "rule": "aria-unknown",
+      "status": "fail",
+      "key": "aria-unknown problems.html#id=typo",
+      "params": {
+        "attribute": "aria-labeledby"
+      }
+    },
+    {
+      "rule": "aria-required",
+      "status": "fail",
+      "key": "aria-required problems.html#id=box",
+      "params": {
+        "role": "checkbox",
+        "attribute": "aria-checked"
+      }
+    },
+    {
+      "rule": "control-label",
+      "status": "needs-review",
+      "key": "control-label problems.html#id=hint"
+    },
+    {
+      "rule": "group-unnamed",
+      "status": "needs-review",
+      "key": "group-unnamed problems.html#id=radio",
+      "params": {
+        "count": "2",
+        "name": "size"
+      }
+    },
+    {
+      "rule": "alt-missing",
+      "status": "fail",
+      "key": "alt-missing problems.html#id=thing"
+    },
+    {
+      "rule": "captions-missing",
+      "status": "needs-review",
+      "key": "captions-missing problems.html#id=video",
+      "variant": "embedded"
+    }
+  ],
+  "rules": {}
+}

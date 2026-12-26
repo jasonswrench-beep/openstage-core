@@ -1,6 +1,6 @@
 {
   "catalogue": "A11Y-1",
-  "revision": "1.1",
+  "revision": "1.2",
   "wcag": "2.1",
   "statuses": [
     { "id": "pass", "word": "Pass", "symbol": "✓" },
@@ -19,6 +19,7 @@
     "1.4.1": { "name": "Use of Color", "level": "A" },
     "1.4.2": { "name": "Audio Control", "level": "A" },
     "1.4.3": { "name": "Contrast (Minimum)", "level": "AA" },
+    "1.4.4": { "name": "Resize Text", "level": "AA" },
     "1.4.11": { "name": "Non-text Contrast", "level": "AA" },
     "2.1.1": { "name": "Keyboard", "level": "A" },
     "2.2.1": { "name": "Timing Adjustable", "level": "A" },
@@ -32,6 +33,8 @@
     "2.4.6": { "name": "Headings and Labels", "level": "AA" },
     "2.4.7": { "name": "Focus Visible", "level": "AA" },
     "3.1.1": { "name": "Language of Page", "level": "A" },
+    "3.1.2": { "name": "Language of Parts", "level": "AA" },
+    "3.3.2": { "name": "Labels or Instructions", "level": "A" },
     "4.1.1": { "name": "Parsing", "level": "A" },
     "4.1.2": { "name": "Name, Role, Value", "level": "A" }
   },
@@ -379,12 +382,13 @@
       "title": "Documents with no headings",
       "wcag": ["1.3.1", "2.4.6"],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["html", "docx"],
       "message": "This document has {paragraphs} paragraphs and no headings, so a screen reader user cannot move through it by section.",
       "variants": {
+        "page": "This page has no headings, so a screen reader user cannot move through it by section.",
         "short": "This short document has no headings. Some checkers ask for at least one."
       },
-      "fix": "Turn the lines that name each part into headings, with Word's heading styles."
+      "fix": "Turn the lines that name each part into headings, with Word's heading styles, or h1 to h6 on a web page."
     },
     {
       "id": "heading-unmarked",
@@ -402,7 +406,7 @@
       "title": "Headings deeper than level 6",
       "wcag": ["1.3.1"],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["html", "docx"],
       "message": "This heading is level {level}. Web pages, PDFs and many screen readers know only levels 1 to 6.",
       "fix": "Use level 6 or higher up, or make it ordinary text."
     },
@@ -412,9 +416,9 @@
       "title": "Lists typed by hand",
       "wcag": ["1.3.1"],
       "basis": "requirement",
-      "checks": ["docx"],
+      "checks": ["html", "docx", "pptx"],
       "message": "These {items} lines are a list typed with \"{marker}\", so a screen reader does not say that it is a list or how long it is.",
-      "fix": "Take out the typed marks and use Word's bullets or numbering."
+      "fix": "Take out the typed marks and use the program's own bullets or numbering (a ul or ol on a web page)."
     },
     {
       "id": "link-address",
@@ -422,7 +426,7 @@
       "title": "Links that show a web address",
       "wcag": ["2.4.4"],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["html", "docx", "pptx"],
       "message": "This link shows its web address, which a screen reader reads out letter by letter: {text}",
       "fix": "Use words that say where the link goes, and keep the address in the link. In a list of references an address may be right."
     },
@@ -442,7 +446,7 @@
       "title": "Tables with merged or split cells",
       "wcag": ["1.3.1"],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["docx", "pptx"],
       "message": "This table has merged or split cells, so a screen reader may lose track of the row and column.",
       "fix": "Split the merged cells so that every row has the same columns, or make two simpler tables."
     },
@@ -472,9 +476,12 @@
       "title": "Tables with no caption",
       "wcag": ["1.3.1"],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["html", "docx"],
       "message": "This table has no caption or title.",
-      "fix": "Add a caption (References, Insert Caption), or a title in the table's properties (Alt Text)."
+      "variants": {
+        "cell": "This table's first row is one wide cell, which looks like a caption but is read as a header or data."
+      },
+      "fix": "Add a caption: in Word, References, Insert Caption, or a title in the table's properties (Alt Text); on a web page, a caption element."
     },
     {
       "id": "object-floating",
@@ -512,7 +519,7 @@
       "title": "Very small text",
       "wcag": [],
       "basis": "practice",
-      "checks": ["docx"],
+      "checks": ["html", "docx", "pptx"],
       "message": "This text is {size} points; text under 9 points is hard to read.",
       "fix": "Make it at least 9 points; 11 or 12 is better for reading."
     },
@@ -532,7 +539,7 @@
       "title": "Documents that may be set to the wrong language",
       "wcag": ["3.1.1"],
       "basis": "requirement",
-      "checks": ["docx"],
+      "checks": ["docx", "pptx"],
       "message": "The document says its language is {lang}, but most of it reads as {found}, so a screen reader may say it with the wrong sounds.",
       "fix": "Set the proofing language to the language the text is in."
     },
@@ -545,6 +552,209 @@
       "checks": ["docx"],
       "message": "Editing is restricted in this document, which can stop assistive technology from working with it.",
       "fix": "Take the restriction off (Review, Restrict Editing) unless it is needed."
+    },
+    {
+      "id": "heading-long",
+      "kind": "machine",
+      "title": "Very long headings",
+      "wcag": ["2.4.6"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This heading is {length} characters long, which is slow to move past with a screen reader.",
+      "fix": "Shorten it to under 120 characters."
+    },
+    {
+      "id": "alt-long",
+      "kind": "machine",
+      "title": "Very long descriptions",
+      "wcag": ["1.1.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This picture's description is {length} characters long; a screen reader reads it in one go, with no way to pause and move about in it.",
+      "fix": "Shorten it to under 120 characters, and put the detail in the text near the picture."
+    },
+    {
+      "id": "alt-repeats",
+      "kind": "machine",
+      "title": "Descriptions that repeat the words beside them",
+      "wcag": ["1.1.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This picture's description repeats the words of the link or button it is in, so a screen reader says \"{alt}\" twice.",
+      "fix": "Mark the picture as decorative (alt=\"\"), since the words are already there."
+    },
+    {
+      "id": "table-scope",
+      "kind": "machine",
+      "title": "Header cells that do not say what they head",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "{cells} header cells in this table do not say whether they head a row or a column.",
+      "fix": "Add scope=\"col\" or scope=\"row\" to each header cell."
+    },
+    {
+      "id": "table-empty",
+      "kind": "machine",
+      "title": "Tables with nothing in them",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This table has nothing in it.",
+      "fix": "Take the table out, or fill it in."
+    },
+    {
+      "id": "link-adjacent",
+      "kind": "machine",
+      "title": "Links side by side that go to the same place",
+      "wcag": ["2.4.4"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This link goes to the same place as the one just before it, so a screen reader user meets it twice.",
+      "fix": "Make the two into one link."
+    },
+    {
+      "id": "list-structure",
+      "kind": "machine",
+      "title": "Lists put together wrongly",
+      "wcag": ["1.3.1"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "This list item is not in a list, so a screen reader cannot say that it is one of several.",
+      "variants": {
+        "child": "This list has something other than list items directly in it ({element}).",
+        "term": "This term or description ({element}) is not in a description list."
+      },
+      "fix": "Put every item (li) directly in a list (ul or ol), and nothing else directly in the list; keep terms (dt, dd) in a dl."
+    },
+    {
+      "id": "zoom-blocked",
+      "kind": "machine",
+      "title": "Pages that stop people zooming in",
+      "wcag": ["1.4.4"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "This page stops people zooming in on a phone or tablet.",
+      "variants": {
+        "limited": "This page lets people zoom to {scale} times only; some need up to 5 times."
+      },
+      "fix": "Take user-scalable=no and maximum-scale out of the viewport setting."
+    },
+    {
+      "id": "frame-title",
+      "kind": "machine",
+      "title": "Frames with no title",
+      "wcag": ["4.1.2"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "This frame has no title, so a screen reader cannot say what is in it.",
+      "variants": {
+        "same": "{count} frames have the same title, \"{title}\"."
+      },
+      "fix": "Give the frame a title of its own that says what is in it."
+    },
+    {
+      "id": "accesskey-duplicate",
+      "kind": "machine",
+      "title": "Shortcut keys used more than once",
+      "wcag": ["2.1.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "The shortcut key (accesskey) \"{key}\" is used {count} times.",
+      "fix": "Give each one a key of its own, or take them out."
+    },
+    {
+      "id": "tag-outdated",
+      "kind": "machine",
+      "title": "Outdated HTML tags",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "The {element} tag is no longer part of HTML.",
+      "fix": "Use a current tag, and style sheets for looks."
+    },
+    {
+      "id": "page-long",
+      "kind": "machine",
+      "title": "Very long pages",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "This page has {words} words. Some checkers suggest splitting pages of more than 3,000.",
+      "fix": "Split it into shorter pages, or make sure that its headings and contents list make it easy to move about in."
+    },
+    {
+      "id": "lang-part",
+      "kind": "machine",
+      "title": "Passages whose language is not written as a language tag",
+      "wcag": ["3.1.2"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "This passage says its language is \"{lang}\", which is not a language tag.",
+      "fix": "Set the language (such as es or fr-CA)."
+    },
+    {
+      "id": "aria-unknown",
+      "kind": "machine",
+      "title": "ARIA attributes that do not exist",
+      "wcag": ["4.1.2"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "\"{attribute}\" is not an ARIA attribute, so it does nothing.",
+      "fix": "Correct the attribute's spelling, or take it out."
+    },
+    {
+      "id": "aria-required",
+      "kind": "machine",
+      "title": "Roles with a required attribute missing",
+      "wcag": ["4.1.2"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "The role \"{role}\" needs {attribute}, which is not there.",
+      "fix": "Add the attribute and keep it up to date, or use the HTML element that does the same."
+    },
+    {
+      "id": "control-label",
+      "kind": "machine",
+      "title": "Fields with no visible label",
+      "wcag": ["3.3.2"],
+      "basis": "requirement",
+      "checks": ["html"],
+      "message": "This {role} is named only by a hint or placeholder, which is not always shown or read.",
+      "fix": "Give it a label that stays on the page."
+    },
+    {
+      "id": "group-unnamed",
+      "kind": "machine",
+      "title": "Sets of choices that are not grouped",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["html"],
+      "message": "The {count} choices named \"{name}\" are not in a group, so a screen reader does not say which question they answer.",
+      "fix": "Put them in a fieldset whose legend asks the question."
+    },
+    {
+      "id": "slide-title-same",
+      "kind": "machine",
+      "title": "Slides with the same title",
+      "wcag": ["2.4.2", "2.4.6"],
+      "basis": "practice",
+      "checks": ["pptx"],
+      "message": "Slide {slide} has the same title as slide {first}: \"{title}\".",
+      "fix": "Give each slide a title of its own, such as by adding what is new on it."
+    },
+    {
+      "id": "slide-transition",
+      "kind": "machine",
+      "title": "Slides with transitions or timings",
+      "wcag": ["2.2.1"],
+      "basis": "practice",
+      "checks": ["pptx"],
+      "message": "Slide {slide} has a transition effect, which can distract some people or make them unwell.",
+      "variants": {
+        "timed": "Slide {slide} moves on by itself after {seconds} seconds, which may be too fast to read."
+      },
+      "fix": "Take the transition off (Transitions, None), and let the person showing the slides move on."
     },
     {
       "id": "bookmarks",
