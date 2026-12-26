@@ -1,6 +1,6 @@
 {
   "id": "docx-problems",
-  "about": "A Word file with no title; a level 3 heading after a level 1; light grey text; a picture with no description and one whose description is its name; a link that says click here; a table with no header row; an empty heading.",
+  "about": "A Word file with no title; a level 3 heading after a level 1; light grey text; a picture with no description and one whose description is its name; a link that says click here; a table with no header row and no caption; an empty heading.",
   "input": "problems.docx",
   "kind": "docx",
   "findings": [
@@ -55,6 +55,11 @@
       "rule": "table-headers",
       "status": "fail",
       "key": "table-headers word/document.xml#object=table 1"
+    },
+    {
+      "rule": "table-caption",
+      "status": "needs-review",
+      "key": "table-caption word/document.xml#object=table 1"
     },
     {
       "rule": "heading-empty",

@@ -19,7 +19,7 @@ revision, and only then in the tools. These notes are kept current with every ch
 | [`prismqda-stats`](crates/prismqda-stats) (R5) | **1.1.0**, tag `prismqda-stats-v1.1.0` (2026-12-12: `ln()`, and `mean()` and `groupmean()` over all the cases, in the formula language, PrismStatistics requests R11 and R12) | **Ready.** The statistics crate, moved here from PrismQDA commit 56a161e unchanged apart from its `Cargo.toml`; its 92 tests (71 against R) pass here. |
 | [Capture format](specs/capture/README.md) (C1) | schema 0.2.5; crates **0.2.0**, tag `capture-v0.2.0` (2026-12-06, the Mac side) | **Rust code and format documents moved here** (priority 3, first part); runs on Windows and on Apple silicon Macs (macOS 13 or later); 727 tests pass on Windows, and every check passes on a GitHub Mac. The TypeScript editing code has two drifted copies and moves here after they are merged, in the Recorder round. |
 | [PDF writer](specs/pdf/PDF-DOC-1.md) | PDF-DOC-1 revision **1.1**; crate `openstage-pdf` **0.2.0**, tag `pdf-v0.2.0` (2026-12-06) | **Ready.** A plain list of blocks in, a tagged PDF/UA-1 file out, with no browser engine, so it works on a Mac. Asked for by Capture Express (`CORE-REQUESTS.md` section 0) and OpenExplainer (the Mac version). Its samples pass veraPDF 1.30.3's PDF/UA-1 check. Not yet heard with a screen reader. |
-| [Accessibility rules](specs/a11y/A11Y-1.md) (C2) | A11Y-1 revision **1.0**; engine `openstage-a11y` 0.1.0, tag `a11y-v0.1.0`; `@openstage/a11y` 0.1.0 | **Ready** (priority 3, second part). One catalogue of 36 machine rules and 6 checks for a person, mapped to WCAG 2.1 AA; PDF Remediator's status words; one contrast arithmetic; the report; the project setting for ignored rules and opt-in blockers (empty unless the author chooses). The engine (Rust, and a command-line program) checks web pages, help sites, EPUB, Word, PowerPoint and WebVTT; PDFs not yet. A test set of 20 cases worked out by hand. |
+| [Accessibility rules](specs/a11y/A11Y-1.md) (C2) | A11Y-1 revision **1.1**; engine `openstage-a11y` 0.2.0 and `@openstage/a11y` 0.2.0, not tagged yet (revision 1.0 is tag `a11y-v0.1.0`) | **Ready** (priority 3, second part). One catalogue of 53 machine rules and 6 checks for a person, mapped to WCAG 2.1 AA; PDF Remediator's status words; one contrast arithmetic; the report; the project setting for ignored rules and opt-in blockers (empty unless the author chooses). The engine (Rust, and a command-line program) checks web pages, help sites, EPUB, Word, PowerPoint and WebVTT; PDFs not yet. A test set of 30 cases worked out by hand. |
 | [Bank reader](specs/bank/BANK-1.md) (C4) | BANK-1 revision **1.0** (OpenAssess bank format 1); `@openstage/bank` 0.1.0, tag `bank-v0.1.0` | **Ready** (priority 3, last part). Reads a `.openassess` bank in Node or a browser, with no dependencies: every question with its key, details, folder, pictures, equations, history and when it was last given; what it cannot read is listed. Held to two banks OpenAssess's own code wrote and seven hand-made ones, and read four of the author's own banks (131 questions, kept out of this repository) with every value equal to an independent read. |
 | Author's validator: warn, never block, with opt-in blockers | | Priority 4. Author's session has begun it in its own round (its `CORE-REQUESTS.md` R2: findings warn, `accessibilityBlockers`); the core's part is A11Y-1 sections 5 and 8. See its section below. |
 | Releases | `pstat-v1.3.0`, `item-analysis-v2.0.0` (both 2026-11-16; the earlier `pstat-v1.2.0` and `item-analysis-v1.1.0` stay up), `prismqda-stats-v1.0.0`, `capture-v0.2.0` (the earlier `capture-v0.1.0` and `capture-v0.1.1` stay up), `a11y-v0.1.0`, `bank-v0.1.0` | **Published.** The packages as `npm pack` files (`@openstage/pstat`, `@openstage/a11y`, `@openstage/bank`), the item-analysis test set as a zip, the Rust crates as tags. Each tag also fixes the spec and the conformance files as they were. |
@@ -140,7 +140,12 @@ program on a Mac needs `com.apple.security.device.audio-input` and `com.apple.se
 entitlements, and microphone and camera words in its Info.plist; OpenStage Recorder's `app/src-tauri/mac` has both.
 Nothing has run on a real Mac yet (TESTING-TODO.md).
 
-## The accessibility rules (C2), A11Y-1 revision 1.0
+## The accessibility rules (C2), A11Y-1 revision 1.1
+
+**New in 1.1** (2026-12-26, asked for by OpenStage Access): 17 rules for Word files, such as typed lists, lines that stand in
+for headings, merged cells and text boxes. [CHECKERS.md](specs/a11y/CHECKERS.md) maps them to what Ally, YuJa Panorama and
+others publish. A tool that checks its own Word exports may see new places to review when it moves to 0.2.0, tables with no
+caption above all. Until 0.2.0 is tagged, the tag below gives revision 1.0.
 
 [A11Y-1](specs/a11y/A11Y-1.md) is one set of rules for every tool: stable rule ids (`alt-missing`, `contrast-text`,
 ...), each mapped to the WCAG 2.1 AA success criteria it serves, with its words (title, message, what to do) in
@@ -172,7 +177,7 @@ npm install --save-dev https://github.com/jasonswrench-beep/openstage-core/relea
 The second line installs `@openstage/a11y` from its release (no sign-in needed; checked 2026-11-16 from a fresh
 folder, checksum in the release's `SHA256SUMS.txt`).
 
-The test set ([`testsets/a11y`](testsets/a11y/README.md)) has 20 cases with the findings worked out by hand;
+The test set ([`testsets/a11y`](testsets/a11y/README.md)) has 30 cases with the findings worked out by hand;
 `node testsets/a11y/check/check_engine.mjs --engine <program>` checks any program that prints an A11Y-1 report. The
 engine was also run, read-only, on files the tools have made (a PowerPoint and two Word files in the Author and Guide
 folders, OpenExplainer's and the Recorder's web pages): no crash, each in a fraction of a second. What that run

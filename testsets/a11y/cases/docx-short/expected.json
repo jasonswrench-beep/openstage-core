@@ -1,0 +1,18 @@
+{
+  "id": "docx-short",
+  "about": "A Word file of 11 paragraphs with no heading: one under the number that fails, so it needs review.",
+  "input": "short.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "headings-none",
+      "status": "needs-review",
+      "key": "headings-none word/document.xml",
+      "variant": "short",
+      "params": {
+        "paragraphs": "11"
+      }
+    }
+  ],
+  "rules": {}
+}

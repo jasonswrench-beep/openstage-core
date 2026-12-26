@@ -1,7 +1,7 @@
 // Made by tools/sync_a11y_rules.mjs from specs/a11y/rules.json; change that file, not this one.
 export default {
   "catalogue": "A11Y-1",
-  "revision": "1.0",
+  "revision": "1.1",
   "wcag": "2.1",
   "statuses": [
     { "id": "pass", "word": "Pass", "symbol": "✓" },
@@ -149,9 +149,9 @@ export default {
       "title": "Buttons and fields with no name",
       "wcag": ["4.1.2"],
       "basis": "requirement",
-      "checks": ["source", "html", "epub"],
+      "checks": ["source", "html", "epub", "docx"],
       "message": "This {role} has no name, so a screen reader cannot say what it is.",
-      "fix": "Give it a visible label, or a name for screen readers (aria-label)."
+      "fix": "Give it a visible label, or a name for screen readers (aria-label; in Word, the title in the control's properties)."
     },
     {
       "id": "link-name",
@@ -312,7 +312,7 @@ export default {
       "title": "Videos with no captions",
       "wcag": ["1.2.2"],
       "basis": "requirement",
-      "checks": ["source", "html", "epub", "pptx"],
+      "checks": ["source", "html", "epub", "docx", "pptx"],
       "message": "This video has no captions.",
       "variants": {
         "embedded": "This embedded video keeps its captions where it is hosted, so they cannot be checked here.",
@@ -373,6 +373,179 @@ export default {
       "checks": ["source", "html", "epub", "docx", "pptx", "pdf"],
       "message": "This table has no header cells, so a screen reader cannot say which row or column a cell is in.",
       "fix": "Mark the first row (or the first column) as header cells."
+    },
+    {
+      "id": "headings-none",
+      "kind": "machine",
+      "title": "Documents with no headings",
+      "wcag": ["1.3.1", "2.4.6"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This document has {paragraphs} paragraphs and no headings, so a screen reader user cannot move through it by section.",
+      "variants": {
+        "short": "This short document has no headings. Some checkers ask for at least one."
+      },
+      "fix": "Turn the lines that name each part into headings, with Word's heading styles."
+    },
+    {
+      "id": "heading-unmarked",
+      "kind": "machine",
+      "title": "Text made to look like a heading",
+      "wcag": ["1.3.1", "2.4.6"],
+      "basis": "requirement",
+      "checks": ["docx"],
+      "message": "\"{text}\" looks like a heading but is ordinary text, so a screen reader does not say it is one.",
+      "fix": "If it names the part that follows, give it a heading style. If it is only emphasis, leave it."
+    },
+    {
+      "id": "heading-deep",
+      "kind": "machine",
+      "title": "Headings deeper than level 6",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This heading is level {level}. Web pages, PDFs and many screen readers know only levels 1 to 6.",
+      "fix": "Use level 6 or higher up, or make it ordinary text."
+    },
+    {
+      "id": "list-unmarked",
+      "kind": "machine",
+      "title": "Lists typed by hand",
+      "wcag": ["1.3.1"],
+      "basis": "requirement",
+      "checks": ["docx"],
+      "message": "These {items} lines are a list typed with \"{marker}\", so a screen reader does not say that it is a list or how long it is.",
+      "fix": "Take out the typed marks and use Word's bullets or numbering."
+    },
+    {
+      "id": "link-address",
+      "kind": "machine",
+      "title": "Links that show a web address",
+      "wcag": ["2.4.4"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This link shows its web address, which a screen reader reads out letter by letter: {text}",
+      "fix": "Use words that say where the link goes, and keep the address in the link. In a list of references an address may be right."
+    },
+    {
+      "id": "link-same-words",
+      "kind": "machine",
+      "title": "Links with the same words that go to different places",
+      "wcag": ["2.4.4"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "Links that say \"{text}\" go to {places} different places.",
+      "fix": "Give each link words of its own that say where it goes."
+    },
+    {
+      "id": "table-merged",
+      "kind": "machine",
+      "title": "Tables with merged or split cells",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This table has merged or split cells, so a screen reader may lose track of the row and column.",
+      "fix": "Split the merged cells so that every row has the same columns, or make two simpler tables."
+    },
+    {
+      "id": "table-nested",
+      "kind": "machine",
+      "title": "Tables inside a table",
+      "wcag": ["1.3.1", "1.3.2"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This table is inside a cell of another table, which is hard to follow with a screen reader.",
+      "fix": "Move the inner table out, below the outer one."
+    },
+    {
+      "id": "table-blank",
+      "kind": "machine",
+      "title": "Tables with an empty row or column",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This table has {blank}, which may make a screen reader user think that the table has ended.",
+      "fix": "Take out the empty row or column, and set the spacing in the table's own settings. A form's empty boxes may be right."
+    },
+    {
+      "id": "table-caption",
+      "kind": "machine",
+      "title": "Tables with no caption",
+      "wcag": ["1.3.1"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This table has no caption or title.",
+      "fix": "Add a caption (References, Insert Caption), or a title in the table's properties (Alt Text)."
+    },
+    {
+      "id": "object-floating",
+      "kind": "machine",
+      "title": "Pictures and objects that float over the text",
+      "wcag": ["1.3.2"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This object floats, so a screen reader may reach it out of order or not at all.",
+      "fix": "Set its text wrapping to In Line with Text."
+    },
+    {
+      "id": "text-box",
+      "kind": "machine",
+      "title": "Words in text boxes",
+      "wcag": ["1.3.2"],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "These words are in a text box, which a screen reader may read out of order or miss: \"{text}\".",
+      "fix": "Move the words into the page, and use a border or shading if they need to stand out."
+    },
+    {
+      "id": "spacing-empty",
+      "kind": "machine",
+      "title": "Empty paragraphs used for spacing",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This empty paragraph makes space on the page; a screen reader may say \"blank\" for each one.",
+      "fix": "Take it out, and set the space before or after the paragraph, or use a page break."
+    },
+    {
+      "id": "text-small",
+      "kind": "machine",
+      "title": "Very small text",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This text is {size} points; text under 9 points is hard to read.",
+      "fix": "Make it at least 9 points; 11 or 12 is better for reading."
+    },
+    {
+      "id": "text-justified",
+      "kind": "machine",
+      "title": "Justified text",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "This text is justified (straight on both sides), which leaves uneven gaps that make it harder to read.",
+      "fix": "Align it to the left."
+    },
+    {
+      "id": "lang-mismatch",
+      "kind": "machine",
+      "title": "Documents that may be set to the wrong language",
+      "wcag": ["3.1.1"],
+      "basis": "requirement",
+      "checks": ["docx"],
+      "message": "The document says its language is {lang}, but most of it reads as {found}, so a screen reader may say it with the wrong sounds.",
+      "fix": "Set the proofing language to the language the text is in."
+    },
+    {
+      "id": "access-restricted",
+      "kind": "machine",
+      "title": "Documents with editing restricted",
+      "wcag": [],
+      "basis": "practice",
+      "checks": ["docx"],
+      "message": "Editing is restricted in this document, which can stop assistive technology from working with it.",
+      "fix": "Take the restriction off (Review, Restrict Editing) unless it is needed."
     },
     {
       "id": "bookmarks",
@@ -471,7 +644,7 @@ export default {
       "title": "Check the captions against the sound",
       "wcag": ["1.2.2"],
       "basis": "requirement",
-      "checks": ["source", "html", "epub", "pptx", "vtt"],
+      "checks": ["source", "html", "epub", "docx", "pptx", "vtt"],
       "message": "Watch with the captions on: do they say what is said, who is speaking and the sounds that matter, in time?"
     },
     {
@@ -480,7 +653,7 @@ export default {
       "title": "Check for flashing",
       "wcag": ["2.3.1"],
       "basis": "requirement",
-      "checks": ["source", "html", "epub", "pptx", "vtt"],
+      "checks": ["source", "html", "epub", "docx", "pptx", "vtt"],
       "message": "Make sure that nothing flashes more than three times in a second."
     }
   ]

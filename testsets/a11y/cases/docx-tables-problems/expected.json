@@ -1,0 +1,39 @@
+{
+  "id": "docx-tables-problems",
+  "about": "Table 1 has a cell across two columns; table 2 has cells merged downwards, which are not empty cells; table 3 has an empty row and an empty column; table 4 holds table 5; table 6 has no caption.",
+  "input": "problems.docx",
+  "kind": "docx",
+  "findings": [
+    {
+      "rule": "table-merged",
+      "status": "needs-review",
+      "key": "table-merged word/document.xml#object=table 1"
+    },
+    {
+      "rule": "table-merged",
+      "status": "needs-review",
+      "key": "table-merged word/document.xml#object=table 2"
+    },
+    {
+      "rule": "table-blank",
+      "status": "needs-review",
+      "key": "table-blank word/document.xml#object=table 3",
+      "params": {
+        "blank": "an empty row and an empty column"
+      }
+    },
+    {
+      "rule": "table-nested",
+      "status": "needs-review",
+      "key": "table-nested word/document.xml#object=table 5"
+    },
+    {
+      "rule": "table-caption",
+      "status": "needs-review",
+      "key": "table-caption word/document.xml#object=table 6"
+    }
+  ],
+  "rules": {
+    "table-headers": "pass"
+  }
+}

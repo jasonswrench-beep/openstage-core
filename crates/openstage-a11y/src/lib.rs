@@ -21,6 +21,7 @@ pub mod paths;
 pub mod report;
 pub mod settings;
 mod vtt;
+mod word;
 pub mod zip;
 
 pub use report::{ChecklistItem, Collector, Finding, Input, Report, RuleResult, Status, Summary, Where};
@@ -130,6 +131,9 @@ fn check_with(name: &str, bytes: &[u8], options: &Options, load: &dyn Fn(&str) -
     }
     let kind = kind_of(name, bytes).ok_or_else(|| Error::Unsupported("only web pages, EPUB, Word, PowerPoint, PDF and WebVTT files are read".into()))?;
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
+    if matches!(kind, "docx" | "pptx") && bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        return Err(Error::Damaged("it is protected with a password, or was saved in the older .doc or .ppt format; take the password off or save it again in the current format".into()));
+    }
     let mut c = Collector::new(kind);
     let files = match kind {
         "html" => {

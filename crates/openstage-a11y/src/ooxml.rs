@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 const VAGUE: &[&str] = &["here", "click here", "click", "more", "read more", "learn more", "more info", "info", "link", "this link", "this", "details", "go"];
 
-fn xml(zip: &Zip, name: &str) -> Option<Dom> {
+pub(crate) fn xml(zip: &Zip, name: &str) -> Option<Dom> {
     zip.text(name).ok().map(|t| Dom::parse_xml(&t))
 }
 
@@ -95,14 +95,32 @@ fn picture_alt(d: &Dom, pr: usize, file: &str, slide: Option<u32>, c: &mut Colle
 }
 
 #[derive(Debug, Clone, Default)]
-struct WStyle {
-    name: String,
+pub(crate) struct WStyle {
+    pub(crate) name: String,
     based_on: Option<String>,
     outline: Option<u8>,
     color: Option<String>,
-    size: Option<u32>,
-    bold: Option<bool>,
+    /// In half-points.
+    pub(crate) size: Option<u32>,
+    pub(crate) bold: Option<bool>,
     shading: Option<Rgb>,
+    /// In a real list (`numPr`), or taken out of one (`numId` 0).
+    pub(crate) numbered: Option<bool>,
+    pub(crate) justified: Option<bool>,
+}
+
+/// What a paragraph's properties (its own or its style's) say about lists and alignment.
+pub(crate) fn para_props(d: &Dom, ppr: usize, s: &mut WStyle) {
+    for p in d.element_children(ppr) {
+        match d.local(p) {
+            Some("numpr") => {
+                let id = d.element_children(p).find(|&x| d.local(x) == Some("numid")).and_then(|x| d.attr_local(x, "val"));
+                s.numbered = Some(id != Some("0"));
+            }
+            Some("jc") => s.justified = d.attr_local(p, "val").map(|v| matches!(v, "both" | "distribute" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute")),
+            _ => {}
+        }
+    }
 }
 
 fn run_props(d: &Dom, rpr: usize, s: &mut WStyle) {
@@ -140,13 +158,40 @@ fn highlight(v: &str) -> Option<Rgb> {
     })
 }
 
-struct Styles {
+pub(crate) struct Styles {
     map: BTreeMap<String, WStyle>,
-    defaults: WStyle,
+    pub(crate) defaults: WStyle,
+    /// The style of a paragraph that names none (Normal).
+    default_paragraph: Option<String>,
 }
 
 impl Styles {
-    fn chain(&self, id: Option<&str>) -> Vec<&WStyle> {
+    /// The style a paragraph has: the one it names, else the default one.
+    pub(crate) fn paragraph<'a>(&'a self, named: Option<&'a str>) -> Option<&'a str> {
+        named.or(self.default_paragraph.as_deref())
+    }
+
+    /// A run's look: the defaults, then the paragraph's style, the run's style and the run's own properties.
+    pub(crate) fn run_look(&self, d: &Dom, pstyle: Option<&str>, rpr: Option<usize>) -> WStyle {
+        let mut eff = self.defaults.clone();
+        let mut layers: Vec<&WStyle> = self.chain(pstyle);
+        layers.reverse();
+        let mut rlayers = self.chain(style_id(d, rpr, "rstyle"));
+        rlayers.reverse();
+        let mut own = WStyle::default();
+        if let Some(rp) = rpr {
+            run_props(d, rp, &mut own);
+        }
+        for s in layers.into_iter().chain(rlayers).chain(std::iter::once(&own)) {
+            if s.color.is_some() { eff.color = s.color.clone(); }
+            if s.size.is_some() { eff.size = s.size; }
+            if s.bold.is_some() { eff.bold = s.bold; }
+            if s.shading.is_some() { eff.shading = s.shading; }
+        }
+        eff
+    }
+
+    pub(crate) fn chain(&self, id: Option<&str>) -> Vec<&WStyle> {
         let mut out = Vec::new();
         let mut cur = id.map(str::to_string);
         while let Some(i) = cur {
@@ -160,7 +205,7 @@ impl Styles {
         out
     }
 
-    fn heading_level(&self, id: Option<&str>) -> Option<u8> {
+    pub(crate) fn heading_level(&self, id: Option<&str>) -> Option<u8> {
         for s in self.chain(id) {
             if let Some(l) = s.outline {
                 return if l < 9 { Some(l + 1) } else { None };
@@ -180,6 +225,7 @@ impl Styles {
 fn read_styles(zip: &Zip, path: &str) -> Styles {
     let mut map = BTreeMap::new();
     let mut defaults = WStyle::default();
+    let mut default_paragraph = None;
     if let Some(d) = xml(zip, path) {
         for s in d.find_all("w:style") {
             let Some(id) = d.attr_local(s, "styleid") else { continue };
@@ -189,6 +235,7 @@ fn read_styles(zip: &Zip, path: &str) -> Styles {
                     Some("name") => st.name = d.attr_local(p, "val").unwrap_or("").to_string(),
                     Some("basedon") => st.based_on = d.attr_local(p, "val").map(str::to_string),
                     Some("ppr") => {
+                        para_props(&d, p, &mut st);
                         if let Some(o) = d.element_children(p).find(|&x| d.local(x) == Some("outlinelvl")) {
                             st.outline = d.attr_local(o, "val").and_then(|v| v.parse().ok());
                         }
@@ -197,16 +244,22 @@ fn read_styles(zip: &Zip, path: &str) -> Styles {
                     _ => {}
                 }
             }
+            if d.attr_local(s, "type") == Some("paragraph") && d.attr_local(s, "default").map_or(false, |v| v == "1" || v == "true") {
+                default_paragraph = Some(id.to_string());
+            }
             map.insert(id.to_string(), st);
         }
         if let Some(rpr) = d.find("w:rprdefault").and_then(|r| d.element_children(r).find(|&x| d.local(x) == Some("rpr"))) {
             run_props(&d, rpr, &mut defaults);
         }
+        if let Some(ppr) = d.find("w:pprdefault").and_then(|r| d.element_children(r).find(|&x| d.local(x) == Some("ppr"))) {
+            para_props(&d, ppr, &mut defaults);
+        }
     }
-    Styles { map, defaults }
+    Styles { map, defaults, default_paragraph }
 }
 
-fn style_id<'a>(d: &'a Dom, pr: Option<usize>, tag: &str) -> Option<&'a str> {
+pub(crate) fn style_id<'a>(d: &'a Dom, pr: Option<usize>, tag: &str) -> Option<&'a str> {
     pr.and_then(|p| d.element_children(p).find(|&x| d.local(x) == Some(tag))).and_then(|s| d.attr_local(s, "val"))
 }
 
@@ -217,15 +270,13 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     let d = Dom::parse_xml(&doc_text);
     let word = dir(&main);
     let styles = read_styles(&zip, &format!("{word}/styles.xml"));
-    let rels = rels_map(&zip, &format!("{word}/_rels/{}.rels", main.rsplit('/').next().unwrap_or("document.xml")), &word);
-    let _ = rels;
     core_title(&zip, c, "Word file");
 
     // 3.1.1: the document's language, from the default run properties or the settings.
     let lang = xml(&zip, &format!("{word}/styles.xml"))
         .and_then(|s| s.find("w:rprdefault").and_then(|r| s.find_in(r, "w:lang")).and_then(|l| s.attr_local(l, "val").map(str::to_string)))
         .or_else(|| xml(&zip, &format!("{word}/settings.xml")).and_then(|s| s.find("w:themefontlang").and_then(|l| s.attr_local(l, "val").map(str::to_string))));
-    lang_finding(c, lang, Where::file(&format!("{word}/styles.xml")), "Word file");
+    lang_finding(c, lang.clone(), Where::file(&format!("{word}/styles.xml")), "Word file");
 
     let page_bg = d.find("w:background").and_then(|b| d.attr_local(b, "color")).and_then(ooxml_hex).unwrap_or([255, 255, 255]);
     let mut outline: Vec<Heading> = Vec::new();
@@ -233,7 +284,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
     let paragraphs = d.find_all("w:p");
     for (pi, &p) in paragraphs.iter().enumerate() {
         let ppr = d.element_children(p).find(|&x| d.local(x) == Some("ppr"));
-        let pstyle = style_id(&d, ppr, "pstyle");
+        let pstyle = styles.paragraph(style_id(&d, ppr, "pstyle"));
         let direct = ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("outlinelvl"))).and_then(|o| d.attr_local(o, "val")).and_then(|v| v.parse::<u8>().ok());
         let level = match direct {
             Some(l) if l < 9 => Some(l + 1),
@@ -258,26 +309,7 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                 continue;
             }
             let rpr = d.element_children(r).find(|&x| d.local(x) == Some("rpr"));
-            let mut eff = styles.defaults.clone();
-            let mut layers: Vec<&WStyle> = styles.chain(pstyle);
-            layers.reverse();
-            let rstyle = style_id(&d, rpr, "rstyle");
-            let mut rlayers = styles.chain(rstyle);
-            rlayers.reverse();
-            for s in layers.into_iter().chain(rlayers) {
-                if s.color.is_some() { eff.color = s.color.clone(); }
-                if s.size.is_some() { eff.size = s.size; }
-                if s.bold.is_some() { eff.bold = s.bold; }
-                if s.shading.is_some() { eff.shading = s.shading; }
-            }
-            let mut own = WStyle::default();
-            if let Some(rp) = rpr {
-                run_props(&d, rp, &mut own);
-            }
-            if own.color.is_some() { eff.color = own.color; }
-            if own.size.is_some() { eff.size = own.size; }
-            if own.bold.is_some() { eff.bold = own.bold; }
-            if own.shading.is_some() { eff.shading = own.shading; }
+            let eff = styles.run_look(&d, pstyle, rpr);
             let Some(fg) = eff.color.as_deref().and_then(ooxml_hex) else { continue };
             let bg = eff.shading.or(para_shd).or(cell_shd).unwrap_or(page_bg);
             c.check("contrast-text");
@@ -299,10 +331,14 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
         let uri = holder.and_then(|h| d.find_in(h, "a:graphicdata")).and_then(|g| d.attr(g, "uri")).unwrap_or("");
         if uri.ends_with("/picture") || uri.ends_with("/chart") || uri.ends_with("/diagram") || uri.contains("chartex") {
             pictures |= picture_alt(&d, pr, &main, None, c);
+        } else if uri.ends_with("/wordprocessingGroup") || uri.ends_with("/wordprocessingCanvas") || (uri.ends_with("/wordprocessingShape") && holder.map_or(false, |h| !crate::word::has_words(&d, h))) {
+            // A shape with words in it is read by its words; a group is one picture.
+            pictures |= picture_alt(&d, pr, &main, None, c);
         }
     }
     for shape in d.find_all("v:shape") {
-        if d.find_in(shape, "v:imagedata").is_some() {
+        // Word keeps an old-style copy of a new shape in mc:Fallback; the new one has been checked.
+        if d.find_in(shape, "v:imagedata").is_some() && !d.has_ancestor(shape, "mc:fallback") {
             c.check("alt-missing");
             let alt = d.attr(shape, "alt").map(squash).unwrap_or_default();
             if alt.is_empty() {
@@ -341,6 +377,14 @@ pub fn check_docx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
             if VAGUE.contains(&squash(&plain).as_str()) {
                 c.found(Finding::new("link-vague", Status::NeedsReview, None, at, &[("text", text)]));
             }
+        }
+    }
+
+    crate::word::check(&crate::word::Word { zip: &zip, d: &d, styles: &styles, main: &main, folder: &word, lang: lang.as_deref(), has_headings: !outline.is_empty() }, c);
+    for h in &outline {
+        c.check("heading-deep");
+        if h.level > 6 {
+            c.found(Finding::new("heading-deep", Status::Fail, None, h.at.clone(), &[("level", h.level.to_string())]));
         }
     }
 

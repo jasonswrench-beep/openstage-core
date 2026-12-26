@@ -1,6 +1,6 @@
 [package]
 name = "openstage-a11y"
-version = "0.1.0"
+version = "0.2.0"
 description = "The OpenStage accessibility rules (A11Y-1): checks a web page, a help site, an EPUB, a Word or PowerPoint file and a WebVTT captions file, and returns findings that warn and never block."
 edition = "2021"
 rust-version = "1.85"

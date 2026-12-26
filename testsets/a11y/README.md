@@ -18,6 +18,11 @@ not copied from any checker's output.
 | `site` | a folder | Pages in a folder and a sub-folder sharing a style sheet; a focus rule reported once; focus shown on a surrounding box (not reported); navigation with no way past; a broken skip link; a page with no title. |
 | `epub-clean`, `epub-problems` | EPUB 3 | The package's details and contents list; chapters as pages; one outline for the whole book. |
 | `docx-clean`, `docx-problems` | Word | Title, language, headings from styles, pictures, a header row, links, colours from styles. |
+| `docx-structure-clean`, `docx-structure-problems` | Word | Lines that stand in for headings, a level 7 heading, typed lists, empty paragraphs; and near misses. |
+| `docx-no-headings`, `docx-short` | Word | 12 paragraphs with no heading, in the wrong language, with editing restricted; 11 paragraphs. |
+| `docx-links-clean`, `docx-links-problems` | Word | Links that show an address; the same words for different places. |
+| `docx-tables-clean`, `docx-tables-problems` | Word | Merged cells, empty rows and columns, a table in a table, captions. |
+| `docx-layout-clean`, `docx-layout-problems` | Word | Floating objects, text boxes, shapes, small and justified text, a video, a control, a page header. |
 | `pptx-problems` | PowerPoint | Slide titles, pictures, a table, a link, large text on a dark shape. |
 | `vtt-clean`, `vtt-reading`, `vtt-broken` | WebVTT | Reading in time; a file that does not start with WEBVTT. |
 | `pdf-not-yet` | PDF | Engine 0.1 reads no PDFs, so every PDF rule is not tested. |
@@ -84,4 +89,6 @@ value):
 
 ## Changes
 
+- **1.1** (2026-12-26): ten Word cases for the new rules; the table in `docx-clean` has a title, and the one in
+  `docx-problems` is reported as having no caption.
 - **1.0** (2026-11-16): the first 20 cases.

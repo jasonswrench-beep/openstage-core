@@ -83,6 +83,9 @@ no screen to share and no one to allow screen recording, so nothing below has be
     failures;
   - a language must be two or three letters (`en`, `en-US`), so `english` and `en_US` fail; PDF Remediator accepts
     up to eight letters.
+- [ ] **Compare a Word file in Ally and YuJa Panorama** (revision 1.1). Upload `testsets\a11y\cases\docx-clean\clean.docx`
+  and a real document to a course that has each, and note anything they report that the engine does not. Try a table with a
+  title in its properties and one with a Caption paragraph: `specs\a11y\CHECKERS.md` says why.
 - [ ] **Optional: compare with a checker you trust.** Run `openstage-a11y check <a help site or exported page>` and a
   browser checker you use on the same page; differences are worth a case in `testsets\a11y`.
 
