@@ -244,6 +244,9 @@ pub struct Collector {
     limits: Vec<String>,
     max_findings: usize,
     dropped: u32,
+    /// The finding made last, and the nodes each finding is about, for the repairs.
+    last: Option<usize>,
+    nodes: BTreeMap<usize, Vec<usize>>,
 }
 
 impl Collector {
@@ -259,6 +262,8 @@ impl Collector {
             limits: Vec::new(),
             max_findings: 5000,
             dropped: 0,
+            last: None,
+            nodes: BTreeMap::new(),
         }
     }
 
@@ -275,8 +280,10 @@ impl Collector {
     pub fn found(&mut self, f: Finding) {
         if self.findings.len() >= self.max_findings {
             self.dropped += 1;
+            self.last = None;
             return;
         }
+        self.last = Some(self.findings.len());
         self.findings.push(f);
     }
 
@@ -285,14 +292,29 @@ impl Collector {
     pub fn found_grouped(&mut self, group: String, f: Finding) {
         if let Some(&i) = self.groups.get(&group) {
             self.findings[i].count += 1;
+            self.last = Some(i);
             return;
         }
         if self.findings.len() >= self.max_findings {
             self.dropped += 1;
+            self.last = None;
             return;
         }
+        self.last = Some(self.findings.len());
         self.groups.insert(group, self.findings.len());
         self.findings.push(f);
+    }
+
+    /// Notes a node of the document that the finding just made is about, so that a repair can find it again.
+    pub(crate) fn mark(&mut self, node: usize) {
+        if let Some(i) = self.last {
+            self.nodes.entry(i).or_default().push(node);
+        }
+    }
+
+    /// The nodes marked for each finding, by the finding's place in the list.
+    pub(crate) fn marked(&self) -> BTreeMap<usize, Vec<usize>> {
+        self.nodes.clone()
     }
 
     /// The rule could not be tested on this input, and why.

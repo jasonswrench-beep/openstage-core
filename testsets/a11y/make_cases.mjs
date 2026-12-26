@@ -701,11 +701,13 @@ const PLAIN = "Read this part before the first class and bring your questions ab
 
 cases.push({
   id: "docx-structure-clean",
-  about: "A Word file whose structure is right, with near misses: a real list, a bold sentence, a bold caption, a bold line in a list, one line that starts with a hyphen, numbers that do not follow each other, an empty paragraph between two tables and one at the end, editing restrictions that are not turned on, and Spanish words marked as Spanish.",
+  about: "A Word file whose structure is right, with near misses: a table of contents with numbers in it, a real list, a bold sentence, a bold caption, a bold line in a list, one line that starts with a hyphen, numbers that do not follow each other, an empty paragraph between two tables and one at the end, editing restrictions that are not turned on, and Spanish words marked as Spanish.",
   build: {
     "clean.docx": () =>
       docx(
         para("Course outline", "Heading1") +
+          para("1. Reading 2", "TOC1") +
+          para("2. Writing 5", "TOC1") +
           para("The course runs for ten weeks and it meets on Mondays. You will read a part of the book for each class, and you will write a short answer to the question that is at the end of it.") +
           para("Bring the book to every class.", null, BOLD) +
           para(PLAIN) +
@@ -722,7 +724,7 @@ cases.push({
           table(true, "Second keys") +
           para(PLAIN) +
           EMPTY,
-        { title: "Course outline", styles: CAPTION, settings: '<w:documentProtection w:edit="readOnly" w:enforcement="0"/>' },
+        { title: "Course outline", styles: `${CAPTION}<w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/></w:style>`, settings: '<w:documentProtection w:edit="readOnly" w:enforcement="0"/>' },
       ),
   },
   input: "clean.docx",
@@ -894,7 +896,7 @@ cases.push({
 
 const WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const object = (id, name, { kind = "inline", descr = null, uri = "http://schemas.openxmlformats.org/drawingml/2006/picture", inside = "<pic:pic/>", ext = "" } = {}) =>
-  `<w:drawing><wp:${kind}><wp:docPr id="${id}" name="${name}"${descr === null ? "" : ` descr="${descr}"`}>${ext}</wp:docPr><a:graphic><a:graphicData uri="${uri}">${inside}</a:graphicData></a:graphic></wp:${kind}></w:drawing>`;
+  `<w:drawing><wp:${kind}><wp:extent cx="914400" cy="914400"/><wp:docPr id="${id}" name="${name}"${descr === null ? "" : ` descr="${descr}"`}>${ext}</wp:docPr><a:graphic><a:graphicData uri="${uri}">${inside}</a:graphicData></a:graphic></wp:${kind}></w:drawing>`;
 const DECORATIVE = '<a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst>';
 const VIDEO = '<a:extLst><a:ext uri="{C809E66F-F1BF-436E-b5F7-EEA9579F0CBA}"><wp15:webVideoPr xmlns:wp15="http://schemas.microsoft.com/office/word/2012/wordprocessingDrawing" embeddedHtml="video" h="270" w="480"/></a:ext></a:extLst>';
 const alone = (inner) => `<w:p><w:r>${inner}</w:r></w:p>`;
