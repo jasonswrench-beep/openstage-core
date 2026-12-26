@@ -79,6 +79,14 @@ openstage-a11y repairs syllabus.docx --json
 openstage-a11y repair syllabus.docx --to "syllabus - accessible.docx" --choices choices.json
 ```
 
+## Showing a finding
+
+`openstage_a11y::context::context(name, bytes, index, options, load)` gives a tool what to show beside the finding at `index`
+of the report, for a Word file, a presentation or a web page: `lines` (the words at the place, marked `here`, and those around
+it), `table` (its first rows) and `size`, `picture` (its name, what it is, and the image when it is a kind a web page can show),
+and `code` (the tag, in a web page). A finding about the whole file has none of them. A picture on another website is named and
+not fetched: `load` is asked only for files in the page's own folder.
+
 ## How it is tested
 
 `crates/openstage-a11y/tests/repair.rs` makes each repair by itself on the test set's Word files, and looks that its finding is

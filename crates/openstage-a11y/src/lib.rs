@@ -13,6 +13,7 @@
 //! ```
 
 pub mod catalogue;
+pub mod context;
 pub mod contrast;
 pub mod css;
 pub mod dom;

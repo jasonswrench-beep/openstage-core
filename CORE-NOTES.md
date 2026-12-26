@@ -143,7 +143,8 @@ Nothing has run on a real Mac yet (TESTING-TODO.md).
 ## The accessibility rules (C2), A11Y-1 revision 1.2
 
 **Repairs of Word files, engine 0.4.0** (2026-12-26, asked for by OpenStage Access): [REPAIRS.md](specs/a11y/REPAIRS.md). The
-engine says what can be done about each finding, and makes a new file with the chosen repairs. It has not been opened in Word yet.
+engine says what can be done about each finding, and makes a new file with the chosen repairs. It also gives a tool what to show beside
+a finding: the words around it, the picture or the table. The new files have not been opened in Word yet.
 
 **New in 1.2** (2026-12-26, asked for by OpenStage Access): 19 rules for web pages and slides, and slide colours read from the
 theme. **A tool that checks its own web pages or slides will see new failures and places to review when it moves to 0.3.0**, such
