@@ -382,3 +382,16 @@ fn a_first_row_that_does_not_name_the_columns_is_left_to_a_person() {
     let r = fix(&bytes, &[Choice::accept(&id)], false);
     assert!(r.done.is_empty() && r.skipped.len() == 1);
 }
+
+#[test]
+fn a_light_heading_style_does_not_make_a_new_contrast_issue() {
+    let styles = |colour: &str| format!("<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:color w:val=\"{colour}\"/></w:rPr></w:style></w:styles>");
+    let give = |colour: &str| {
+        let bytes = made(&p("", "Office hours"), &[("word/styles.xml", &styles(colour))]);
+        fix(&bytes, &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "1")], false)
+    };
+    let r = give("4F81BD");
+    assert!(text(&r.bytes, DOC).contains("<w:r><w:rPr><w:color w:val=\"auto\"/></w:rPr><w:t>Office hours"), "{}", text(&r.bytes, DOC));
+    assert!(!rules(&r.after).contains(&"contrast-text"));
+    assert!(!text(&give("1F3864").bytes, DOC).contains("w:color"), "a dark style keeps its colour");
+}

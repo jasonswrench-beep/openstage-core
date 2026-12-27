@@ -718,10 +718,32 @@ impl<'a> Job<'a> {
     fn make_heading(&mut self, p: usize, level: u8) -> Outcome<()> {
         let id = self.heading_style(level)?;
         let s = self.paragraph_property(p, "w:pStyle");
+        let old = self.doc.attr(s, "w:val");
         self.doc.set_attr(s, "w:val", &id);
+        self.keep_colour(p, old.as_deref(), &id);
         self.drop_paragraph_property(p, "w:outlineLvl");
         self.levels.insert(p, level);
         Ok(())
+    }
+
+    /// A file's own heading style can have a colour that is too light to read easily. A line that is given the style keeps
+    /// the colour it had, so that the repair does not make a new issue.
+    fn keep_colour(&mut self, p: usize, old: Option<&str>, new: &str) {
+        let styles = &self.file.styles;
+        let colour = |style: Option<&str>| styles.run_look(&self.file.d, style, None).color;
+        let light = colour(Some(new)).and_then(|c| rgb(&format!("#{c}"))).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
+        let had = colour(styles.paragraph(old)).unwrap_or_else(|| "auto".into());
+        if !light || colour(Some(new)).as_ref() == Some(&had) {
+            return;
+        }
+        let runs: Vec<usize> = self.doc.within(p).into_iter().filter(|&r| self.doc.name(r) == "w:r").collect();
+        for r in runs {
+            let own = self.doc.child(r, "w:rPr").map_or(false, |pr| ["w:color", "w:rStyle"].iter().any(|n| self.doc.child(pr, n).is_some()));
+            if !own {
+                let c = self.run_property(r, "w:color");
+                self.doc.set_attr(c, "w:val", &had);
+            }
+        }
     }
 
     fn not_a_heading(&mut self, p: usize) {

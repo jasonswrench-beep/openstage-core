@@ -102,7 +102,7 @@ pub(crate) struct WStyle {
     pub(crate) name: String,
     based_on: Option<String>,
     outline: Option<u8>,
-    color: Option<String>,
+    pub(crate) color: Option<String>,
     /// In half-points.
     pub(crate) size: Option<u32>,
     pub(crate) bold: Option<bool>,
