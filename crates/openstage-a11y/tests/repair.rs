@@ -521,6 +521,8 @@ fn a_table_gets_a_caption_people_can_see() {
     assert!(words.contains("More.\nTable 2. What counts this year\nWork\n"), "{words}");
     assert!(words.contains("Last.\nTable 3. Words for table-caption &amp; \"more\"\nDay\n"), "{words}");
     assert!(!rules(&r.after).contains(&"table-caption"));
+    // The row under a title that was moved out names the columns.
+    assert!(o[1].action.contains("and mark the next row as its header row.") && text(&r.bytes, DOC).contains("<w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>Work"), "{}", text(&r.bytes, DOC));
 
     // Tables numbered by hand keep those numbers, and get no others.
     let body = [p("", "The course"), p("", "Table 4. Weights"), table(&["Kind", "Weight"]), p("", "More."), table(&["What counts this year"]), p("", "End.")].concat();

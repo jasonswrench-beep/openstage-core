@@ -509,7 +509,7 @@ impl<'a> Job<'a> {
                 o.before = first.map(|r| self.cells(r)).unwrap_or_default();
                 o.after = Some(format!("Header row: {}", o.before));
                 o.action = "Mark the table's first row as its header row.".into();
-                if !node.map_or(false, |t| self.names_columns(t)) {
+                if !first.map_or(false, |r| self.names_columns(r)) {
                     o.tier = Tier::ByHand;
                     o.after = None;
                     o.action = "The first row does not look like the names of the columns. If the names are in another row, move it to the top or split the table, and mark it as the header row in Word.".into();
@@ -522,6 +522,7 @@ impl<'a> Job<'a> {
                 let found = node.and_then(|t| self.table_title(t));
                 o.action = match found.as_ref().map(|f| &f.1) {
                     Some(Title::Lines(_)) => "Make the title above the table its caption, in Word's Caption style.",
+                    Some(Title::Row(row)) if self.under_title(*row).is_some() => "Move the title from the table's first row to a caption above the table, and mark the next row as its header row.",
                     Some(Title::Row(_)) => "Move the title from the table's first row to a caption above the table.",
                     _ => "Write a caption above the table. It is shown on the page.",
                 }
@@ -667,15 +668,31 @@ impl<'a> Job<'a> {
         }
     }
 
-    /// Whether a table's first row can be the names of its columns: not a title across the table, not instructions or
+    /// Whether a row of a table can be the names of its columns: not a title across the table, not instructions or
     /// other long text, and not mostly empty.
-    fn names_columns(&self, table: usize) -> bool {
+    fn names_columns(&self, row: usize) -> bool {
         let t = &self.doc;
-        let cells = |r: usize| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect::<Vec<_>>();
-        let Some(first) = t.child(table, "w:tr").map(cells) else { return false };
-        let words: Vec<String> = first.iter().map(|&c| self.words(c)).collect();
+        let cells: Vec<usize> = t.kids(row).filter(|&c| t.name(c) == "w:tc").collect();
+        let words: Vec<String> = cells.iter().map(|&c| self.words(c)).collect();
         let empty = words.iter().filter(|w| w.trim().is_empty()).count();
-        first.len() > 1 && empty * 2 <= first.len() && words.iter().all(|w| w.chars().count() <= 80)
+        cells.len() > 1 && empty * 2 <= cells.len() && words.iter().all(|w| w.chars().count() <= 80)
+    }
+
+    /// Marks a row as one of the table's header rows.
+    fn mark_header(&mut self, row: usize) {
+        let pr = self.doc.child(row, "w:trPr").unwrap_or_else(|| {
+            let before = self.doc.kids(row).find(|&x| self.doc.name(x) != "w:tblPrEx");
+            self.doc.insert(row, before, "<w:trPr/>")
+        });
+        let h = self.doc.ensure(pr, "w:tblHeader", TRPR);
+        self.doc.drop_attr(h, "w:val");
+    }
+
+    /// The row under a table's title row, when it names the columns. It is the header row once the title is out of the table.
+    fn under_title(&self, title: usize) -> Option<usize> {
+        let t = &self.doc;
+        let next = t.kids(t.parent(title)?).skip_while(|&r| r != title).skip(1).find(|&r| t.name(r) == "w:tr")?;
+        self.names_columns(next).then_some(next)
     }
 
     fn cells(&self, row: usize) -> String {
@@ -769,12 +786,7 @@ impl<'a> Job<'a> {
             }
             "table-headers" => {
                 let row = self.doc.child(node.ok_or(gone)?, "w:tr").ok_or(gone)?;
-                let pr = self.doc.child(row, "w:trPr").unwrap_or_else(|| {
-                    let before = self.doc.kids(row).find(|&x| self.doc.name(x) != "w:tblPrEx");
-                    self.doc.insert(row, before, "<w:trPr/>")
-                });
-                let h = self.doc.ensure(pr, "w:tblHeader", TRPR);
-                self.doc.drop_attr(h, "w:val");
+                self.mark_header(row);
             }
             "table-caption" => {
                 let t = squash(&text()?);
@@ -1110,7 +1122,11 @@ impl<'a> Job<'a> {
         let centred = match place {
             Some(Title::Row(row)) => {
                 let yes = middle(self, row, "w:pPr");
+                let next = self.under_title(row);
                 self.doc.remove(row);
+                if let Some(next) = next {
+                    self.mark_header(next);
+                }
                 yes
             }
             _ => self.doc.child(table, "w:tblPr").and_then(|pr| self.doc.child(pr, "w:jc")).map_or(false, |j| self.doc.attr(j, "w:val").as_deref() == Some("center")),
