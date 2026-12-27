@@ -28,15 +28,15 @@ It refuses a file with a digital signature, which any change would break, and a 
 | `page-title` | automatic when a heading gives the title, else guided (the file's name) | Writes the title in the document's properties. |
 | `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly (`en_US`), else guided | Sets the default language. A file that has no styles is given them. |
 | `lang-mismatch` | guided | Sets the default language, and the language of text marked as being in the wrong one. |
-| `heading-unmarked` | guided | Gives the line Word's own heading style. The look set on the words themselves stays. A style the file does not have is added. Any other line can be made a heading the same way, by its number. The suggested level is one below the headings the line is under, counted as they are once their own levels are put right. Lines set the same way (centred or not, size, bold) get the same level, and one at the left gets the level below a centred one. |
+| `heading-unmarked` | guided | Gives the line Word's own heading style. The line keeps the size and the space it had, so that pages stay as they were, and its colour when the style's is under 4.5 to 1 on white. A style the file does not have is added. Any other line can be made a heading the same way, by its number. The suggested level is one below the headings the line is under, counted as they are once their own levels are put right. Lines set the same way (centred or not, size, bold) get the same level, and one at the left gets the level below a centred one. |
 | `heading-start`, `heading-order` | guided | Moves the heading to the level that follows, and the headings the file had under it by as many levels. A new heading keeps the level it was given. |
 | `heading-deep` | guided | Moves the heading to level 6. |
 | `heading-empty` | guided | Takes the empty heading out; when it holds something else, makes it ordinary text. |
 | `alt-missing`, `alt-weak` | manual | Writes the description, or marks the picture as decorative. A placeholder such as "image" is refused. |
 | `contrast-text` | guided | Changes the colour everywhere this pair is used, to the nearest darker or lighter shade that passes. An answer that does not pass is refused. |
 | `table-headers` | guided, or by-hand when the first row is one cell across the table, has a cell of more than 80 characters, or is more than half empty | Marks the first row as a header row. |
-| `table-caption` | manual | Writes a title in the table's properties. |
-| `table-blank` | guided, or by-hand when only one row has anything in it, as in a form to be filled in | Takes out empty rows, and empty columns when nothing in the table is merged. |
+| `table-caption` | guided when the file gives the title (a numbered line above, such as "Table 2. Costs", or a first row that is one cell across the table), else manual | Writes a title in the table's properties. |
+| `table-blank` | guided, or by-hand when only one row has anything in it, as in a form to be filled in, or the empty cells are merged or hold a bookmark | Takes out empty rows, and empty columns when nothing in the table is merged. |
 | `list-unmarked` | guided | Takes the typed marks off and makes a real list with the same numbers or letters. Hyphens and asterisks become bullets. |
 | `link-name`, `link-vague`, `link-address`, `link-same-words` | manual | Changes the link's words, not where it goes. |
 | `object-floating` | guided | Puts the object in line with the text, or marks it as decorative. |

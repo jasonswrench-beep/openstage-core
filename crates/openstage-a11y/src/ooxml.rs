@@ -111,6 +111,9 @@ pub(crate) struct WStyle {
     pub(crate) numbered: Option<bool>,
     pub(crate) justified: Option<bool>,
     pub(crate) centred: Option<bool>,
+    /// The space before and after, in twentieths of a point.
+    pub(crate) before: Option<u32>,
+    pub(crate) after: Option<u32>,
 }
 
 /// What a paragraph's properties (its own or its style's) say about lists and alignment.
@@ -125,6 +128,11 @@ pub(crate) fn para_props(d: &Dom, ppr: usize, s: &mut WStyle) {
                 let v = d.attr_local(p, "val");
                 s.justified = v.map(|v| matches!(v, "both" | "distribute" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute"));
                 s.centred = v.map(|v| v == "center");
+            }
+            Some("spacing") => {
+                let space = |k: &str| d.attr_local(p, k).and_then(|v| v.parse().ok());
+                s.before = space("before").or(s.before);
+                s.after = space("after").or(s.after);
             }
             _ => {}
         }
