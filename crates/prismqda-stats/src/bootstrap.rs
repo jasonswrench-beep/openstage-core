@@ -47,28 +47,25 @@ pub struct BootstrapInterval {
     pub bca: Option<(f64, f64)>,
 }
 
-/// The value at a position among the sorted resampled values, as R's `boot:::norm.inter` finds it: a whole position takes that
-/// value, and anywhere else the two neighbours are joined in proportion on the normal scale. Past either end the extreme value is
-/// used.
-fn norm_inter(sorted: &[f64], alpha: f64) -> f64 {
-    let r = sorted.len();
-    let rk = (r as f64 + 1.0) * alpha;
-    let k = rk.trunc().max(0.0) as usize;
-    if k == 0 {
+/// The quantile at `p` of the sorted resampled values. With R of them, the i-th is taken as the quantile at i / (R + 1), and a
+/// quantile between two of those is interpolated on the scale of the normal distribution, where the values of most statistics
+/// lie nearly on a line (Davison and Hinkley, 1997, equation 5.8). Past either end it is the extreme value.
+fn quantile_of_replicates(sorted: &[f64], p: f64) -> f64 {
+    let places = sorted.len() as f64 + 1.0;
+    let position = p * places;
+    if position.is_nan() || position < 1.0 {
         return sorted[0];
     }
-    if k >= r {
-        return sorted[r - 1];
+    if position >= places - 1.0 {
+        return sorted[sorted.len() - 1];
     }
-    if k as f64 == rk {
-        return sorted[k - 1];
+    let below = position.floor();
+    let (lower, upper) = (sorted[below as usize - 1], sorted[below as usize]);
+    if position == below {
+        return lower;
     }
-    let (tk, tk1) = (sorted[k - 1], sorted[k]);
-    let rr = r as f64 + 1.0;
-    let q0 = norm_quantile(alpha);
-    let q1 = norm_quantile(k as f64 / rr);
-    let q2 = norm_quantile((k as f64 + 1.0) / rr);
-    tk + (q0 - q1) / (q2 - q1) * (tk1 - tk)
+    let (start, end) = (norm_quantile(below / places), norm_quantile((below + 1.0) / places));
+    lower + (upper - lower) * (norm_quantile(p) - start) / (end - start)
 }
 
 /// The percentile interval of resampled values.
@@ -76,7 +73,7 @@ fn percentile_interval(sorted: &[f64], level: f64) -> (f64, f64) {
     // The same arithmetic as R's (1 + c(-conf, conf)) / 2, so the positions agree to the last digit.
     let lo = (1.0 + -level) / 2.0;
     let hi = (1.0 + level) / 2.0;
-    (norm_inter(sorted, lo), norm_inter(sorted, hi))
+    (quantile_of_replicates(sorted, lo), quantile_of_replicates(sorted, hi))
 }
 
 /// The BCa interval, from the resampled values, the estimate, and the jackknife influence of each case.
@@ -101,7 +98,7 @@ fn bca_interval(sorted: &[f64], estimate: f64, influence: &[f64], level: f64) ->
     };
     let lo = (1.0 + -level) / 2.0;
     let hi = (1.0 + level) / 2.0;
-    Some((norm_inter(sorted, adjust(lo)), norm_inter(sorted, adjust(hi))))
+    Some((quantile_of_replicates(sorted, adjust(lo)), quantile_of_replicates(sorted, adjust(hi))))
 }
 
 /// The intervals from resampled values already in hand. `influence` is the jackknife influence of each case,

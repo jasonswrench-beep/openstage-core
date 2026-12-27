@@ -1,7 +1,7 @@
 //! Correlation between two variables: Pearson's r, Spearman's rho, and Kendall's tau-b.
 
 use crate::describe::z_critical;
-use crate::dist::{norm_cdf, t_two_sided};
+use crate::dist::{norm_cdf, norm_sf, t_two_sided};
 use crate::rank::{rank_average, tie_sizes};
 
 /// Which correlation was measured.
@@ -89,8 +89,8 @@ pub fn pearson(x: &[f64], y: &[f64], level: f64) -> Option<Correlation> {
 }
 
 /// Spearman's rank correlation (the Pearson correlation of the average ranks, so ties are handled). With no ties and at most
-/// 1,290 pairs the p-value is the exact test of AS 89, as R's `cor.test` gives it: exact by counting every ordering for up to
-/// 9 pairs, and by the Edgeworth series for 10 or more. With ties, or more pairs, it is the t approximation with n - 2
+/// 1,290 pairs the p-value is found from every ordering of the ranks: by counting them for up to 9 pairs, and by an Edgeworth
+/// series for 10 or more, as R's `cor.test` chooses. With ties, or more pairs, it is the t approximation with n - 2
 /// degrees of freedom.
 pub fn spearman(x: &[f64], y: &[f64], level: f64) -> Option<Correlation> {
     let (x, y) = paired_finite(x, y)?;
@@ -105,71 +105,60 @@ pub fn spearman(x: &[f64], y: &[f64], level: f64) -> Option<Correlation> {
         // The sum of squared differences of ranks, S, which the exact distribution is of.
         let s = ((nf * nf * nf - nf) * (1.0 - r) / 6.0).round();
         let half = (nf * nf * nf - nf) / 6.0;
-        let p = if s > half { prho(n, s - 1.0, false) } else { prho(n, s + 2.0, true) };
+        let p = spearman_tail(n, s, s > half);
         return Some(Correlation { kind: CorrelationKind::Spearman, n, r, statistic: None, df: None, p: (2.0 * p).min(1.0), exact: n <= 9, edgeworth: n > 9, ci: None, level });
     }
     let (t, df, p) = t_test_of_r(r, n);
     Some(Correlation { kind: CorrelationKind::Spearman, n, r, statistic: Some(t), df: Some(df), p, exact: false, edgeworth: false, ci: None, level })
 }
 
-/// The tail of the distribution of S, the sum of squared differences between the ranks of n pairs with no ties (R's `prho`,
-/// algorithm AS 89). `lower_tail` is P(S < is); otherwise P(S >= is).
-fn prho(n: usize, is: f64, lower_tail: bool) -> f64 {
-    let n3 = {
-        let f = n as f64;
-        f * (f * f - 1.0) / 3.0
-    };
-    if is <= 0.0 {
-        return if lower_tail { 0.0 } else { 1.0 };
-    }
-    if is > n3 {
-        return if lower_tail { 1.0 } else { 0.0 };
-    }
-    if n <= 9 {
-        // Exact: count the orderings of n items by the sum of squared displacements.
-        let mut perm: Vec<usize> = (1..=n).collect();
-        let mut total = 0u64;
-        let mut at_least = 0u64;
-        let mut count = |p: &[usize]| {
-            total += 1;
-            let ise: usize = p.iter().enumerate().map(|(i, &v)| (i + 1).abs_diff(v).pow(2)).sum();
-            if is <= ise as f64 {
-                at_least += 1;
-            }
-        };
-        // Heap's algorithm visits every ordering once.
-        let mut c = vec![0usize; n];
-        count(&perm);
-        let mut i = 0;
-        while i < n {
-            if c[i] < i {
-                if i % 2 == 0 {
-                    perm.swap(0, i);
-                } else {
-                    perm.swap(c[i], i);
-                }
-                count(&perm);
-                c[i] += 1;
-                i = 0;
-            } else {
-                c[i] = 0;
-                i += 1;
+/// How many of the n! orderings of n ranks have each sum of squared rank differences S. The orderings are built one place at
+/// a time: which ranks are used up (a set, as bits) and the sum so far are all that the rest depends on.
+fn spearman_counts(n: usize) -> Vec<f64> {
+    let sums = n * (n * n - 1) / 3 + 1;
+    let mut by_set = vec![Vec::new(); 1 << n];
+    by_set[0] = vec![0.0; sums];
+    by_set[0][0] = 1.0;
+    for set in 0..(1usize << n) - 1 {
+        let here = std::mem::take(&mut by_set[set]);
+        let place = set.count_ones() as usize;
+        for rank in (0..n).filter(|r| set & (1 << r) == 0) {
+            let step = place.abs_diff(rank).pow(2);
+            let next = &mut by_set[set | (1 << rank)];
+            next.resize(sums, 0.0);
+            for (s, count) in here.iter().enumerate().filter(|(_, c)| **c > 0.0) {
+                next[s + step] += count;
             }
         }
-        let nfac = total as f64;
-        let upper = at_least as f64 / nfac;
-        return if lower_tail { (nfac - at_least as f64) / nfac } else { upper };
     }
-    // The Edgeworth series expansion.
-    const C: [f64; 12] = [0.2274, 0.2531, 0.1745, 0.0758, 0.1033, 0.3932, 0.0879, 0.0151, 0.0072, 0.0831, 0.0131, 4.6e-4];
-    let b = 1.0 / n as f64;
+    by_set.pop().unwrap_or_default()
+}
+
+/// One tail of Spearman's S when the ranks are unrelated and have no ties: P(S <= s), or P(S >= s) when `upper`. Up to 9
+/// pairs it is counted. Beyond that it is the Edgeworth series of Best and Roberts (1975, Applied Statistics 24, algorithm
+/// AS 89), written from its published coefficients.
+fn spearman_tail(n: usize, s: f64, upper: bool) -> f64 {
+    if n <= 9 {
+        let counts = spearman_counts(n);
+        let beyond: f64 = counts.iter().enumerate().filter(|(i, _)| if upper { *i as f64 >= s } else { *i as f64 <= s }).map(|(_, c)| c).sum();
+        return beyond / counts.iter().sum::<f64>();
+    }
+    // The coefficient of x^(2i + 1) / n^(j + 1).
+    const SERIES: [[f64; 3]; 6] = [
+        [0.2274, 0.2531, 0.1745],
+        [-0.0758, 0.1033, 0.3932],
+        [0.0, -0.0879, -0.0151],
+        [0.0, 0.0072, -0.0831],
+        [0.0, 0.0, 0.0131],
+        [0.0, 0.0, -0.00046],
+    ];
     let nf = n as f64;
-    let x = (6.0 * (is - 1.0) * b / (nf * nf - 1.0) - 1.0) * (1.0 / b - 1.0).sqrt();
-    let mut y = x * x;
-    let u = x * b * (C[0] + b * (C[1] + C[2] * b) + y * (-C[3] + b * (C[4] + C[5] * b) - y * b * (C[6] + C[7] * b - y * (C[8] - C[9] * b + y * b * (C[10] - C[11] * y)))));
-    y = u / (y / 2.0).exp();
-    let tail = if lower_tail { norm_cdf(x) } else { crate::dist::norm_sf(x) };
-    (if lower_tail { -y } else { y } + tail).clamp(0.0, 1.0)
+    // S takes even values only, so each tail is read halfway to the next one.
+    let read = if upper { s - 1.0 } else { s + 1.0 };
+    let x = (6.0 * read / (nf * (nf * nf - 1.0)) - 1.0) * (nf - 1.0).sqrt();
+    let series: f64 = SERIES.iter().enumerate().map(|(i, row)| x.powi(2 * i as i32 + 1) * row.iter().rev().fold(0.0, |sum, c| (sum + c) / nf)).sum();
+    let correction = series * (-x * x / 2.0).exp();
+    if upper { norm_sf(x) + correction } else { norm_cdf(x) - correction }.clamp(0.0, 1.0)
 }
 
 /// The probability that a random permutation of n has at most `q` inversions (Kendall's exact null distribution).
