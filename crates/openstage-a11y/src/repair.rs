@@ -1076,7 +1076,26 @@ impl<'a> Job<'a> {
         let found = self.table_title(table);
         let number = !self.typed_numbers();
         let style = self.caption_style()?;
-        let (said, place) = found.map_or((String::new(), None), |f| (f.0, Some(f.1)));
+        let (said, mut place) = found.map_or((String::new(), None), |f| (f.0, Some(f.1)));
+        if let Some(Title::Row(row)) = place {
+            if let Some(next) = self.under_title(row) {
+                self.mark_header(next);
+            }
+            // The title's own line is moved out, so that it looks as it did in the table. Light words on a dark cell would not
+            // be seen on the page.
+            let lines: Vec<usize> = self.doc.within(row).into_iter().filter(|&x| self.doc.name(x) == "w:p" && !self.words(x).trim().is_empty()).collect();
+            if let [p] = lines[..] {
+                self.doc.move_before(p, table);
+                self.doc.remove(row);
+                for x in self.doc.within(p) {
+                    let light = || self.doc.attr(x, "w:val").and_then(|c| rgb(&c)).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
+                    if self.doc.name(x) == "w:color" && (self.doc.attr(x, "w:themeColor").is_some() || light()) {
+                        self.doc.remove(x);
+                    }
+                }
+                place = Some(Title::Lines(vec![p]));
+            }
+        }
         if let Some(Title::Lines(mut lines)) = place {
             if said != words {
                 // Other words were given: they go in the last line, and the number in the one before is in them.
@@ -1122,11 +1141,7 @@ impl<'a> Job<'a> {
         let centred = match place {
             Some(Title::Row(row)) => {
                 let yes = middle(self, row, "w:pPr");
-                let next = self.under_title(row);
                 self.doc.remove(row);
-                if let Some(next) = next {
-                    self.mark_header(next);
-                }
                 yes
             }
             _ => self.doc.child(table, "w:tblPr").and_then(|pr| self.doc.child(pr, "w:jc")).map_or(false, |j| self.doc.attr(j, "w:val").as_deref() == Some("center")),
