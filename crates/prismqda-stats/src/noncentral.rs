@@ -29,6 +29,10 @@ pub fn t_cdf_noncentral(t: f64, df: f64, ncp: f64) -> f64 {
     if ncp == 0.0 {
         return t_cdf(t, df);
     }
+    // With this many degrees of freedom S is 1 to a part in a million, and rounding would cost the density more than that.
+    if df > 1e12 {
+        return norm_cdf((t - ncp) / (1.0 + t * t / (2.0 * df)).sqrt());
+    }
     // Work in u = s − 1, which keeps the digits of a narrow density when df is large.
     let spread = 1.0 / (2.0 * df).sqrt();
     let lo = (-14.0 * spread).max(-1.0);

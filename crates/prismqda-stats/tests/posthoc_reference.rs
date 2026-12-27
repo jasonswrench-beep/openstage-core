@@ -7,6 +7,7 @@
 
 use prismqda_stats::anova::{compare_pairs, one_way, PostHoc};
 use prismqda_stats::correlation::{kendall, spearman};
+use prismqda_stats::dist::norm_cdf;
 use prismqda_stats::noncentral::{noncentral_t_interval, t_cdf_noncentral};
 use prismqda_stats::normality::shapiro_wilk;
 use prismqda_stats::studentized::{ptukey, qtukey, qtukey_like_r};
@@ -180,6 +181,11 @@ fn the_noncentral_t_holds_where_the_series_does_not() {
         assert!(relative(got, want) < 1e-11, "t={t} df={df} ncp={ncp}: {got:e} against {want:e}");
     }
     assert_eq!((t_cdf_noncentral(f64::INFINITY, 5.0, 2.0), t_cdf_noncentral(f64::NEG_INFINITY, 5.0, 2.0)), (1.0, 0.0));
+    for df in [1e8, 0.99e12, 1.01e12, 1e300] {
+        assert!((t_cdf_noncentral(3.0, df, 2.0) - norm_cdf(1.0)).abs() < 1e-7, "df={df}");
+    }
+    let (below, above) = (t_cdf_noncentral(3.0, 0.99e12, 2.0), t_cdf_noncentral(3.0, 1.01e12, 2.0));
+    assert!((below - above).abs() < 1e-10, "{below} against {above}");
     assert!(t_cdf_noncentral(1.0, 0.0, 2.0).is_nan() && t_cdf_noncentral(1.0, 5.0, f64::NAN).is_nan());
 }
 
