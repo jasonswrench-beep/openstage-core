@@ -786,8 +786,9 @@ impl<'a> Job<'a> {
             id.push('0');
         }
         let based = normal.map_or(String::new(), |n| format!("<w:basedOn w:val=\"{0}\"/><w:next w:val=\"{0}\"/>", escape(&n, true)));
+        // Little space of its own, so that a file whose lines become headings keeps its pages.
         let size = [32, 28, 26, 24, 22, 22][level as usize - 1];
-        let xml = format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{wanted}\"/>{based}<w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"240\" w:after=\"60\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>", level - 1);
+        let xml = format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{wanted}\"/>{based}<w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"120\" w:after=\"0\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>", level - 1);
         t.insert(t.root(), None, &xml);
         Ok(id)
     }
