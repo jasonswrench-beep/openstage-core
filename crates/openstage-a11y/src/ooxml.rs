@@ -110,6 +110,7 @@ pub(crate) struct WStyle {
     /// In a real list (`numPr`), or taken out of one (`numId` 0).
     pub(crate) numbered: Option<bool>,
     pub(crate) justified: Option<bool>,
+    pub(crate) centred: Option<bool>,
 }
 
 /// What a paragraph's properties (its own or its style's) say about lists and alignment.
@@ -120,7 +121,11 @@ pub(crate) fn para_props(d: &Dom, ppr: usize, s: &mut WStyle) {
                 let id = d.element_children(p).find(|&x| d.local(x) == Some("numid")).and_then(|x| d.attr_local(x, "val"));
                 s.numbered = Some(id != Some("0"));
             }
-            Some("jc") => s.justified = d.attr_local(p, "val").map(|v| matches!(v, "both" | "distribute" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute")),
+            Some("jc") => {
+                let v = d.attr_local(p, "val");
+                s.justified = v.map(|v| matches!(v, "both" | "distribute" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute"));
+                s.centred = v.map(|v| v == "center");
+            }
             _ => {}
         }
     }
@@ -318,8 +323,10 @@ pub(crate) fn read_docx(bytes: &[u8], c: &mut Collector) -> Result<WordFile, Str
             c.check("heading-empty");
             if text.is_empty() {
                 c.found(Finding::new("heading-empty", Status::Fail, None, at.clone(), &[]));
+            } else {
+                // An empty one is not part of the outline: its own finding says to take it out.
+                outline.push(Heading { level, at: at.clone() });
             }
-            outline.push(Heading { level, at: at.clone() });
         }
         // 1.4.3: each run with a colour of its own.
         let para_shd = ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("shd"))).and_then(|s| d.attr_local(s, "fill")).and_then(ooxml_hex);

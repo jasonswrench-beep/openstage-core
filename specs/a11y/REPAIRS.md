@@ -28,8 +28,8 @@ It refuses a file with a digital signature, which any change would break, and a 
 | `page-title` | automatic when a heading gives the title, else guided (the file's name) | Writes the title in the document's properties. |
 | `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly (`en_US`), else guided | Sets the default language. A file that has no styles is given them. |
 | `lang-mismatch` | guided | Sets the default language, and the language of text marked as being in the wrong one. |
-| `heading-unmarked` | guided | Gives the line Word's own heading style. The look set on the words themselves stays. A style the file does not have is added. Any other line can be made a heading the same way, by its number. |
-| `heading-start`, `heading-order` | guided | Moves the heading to the level that follows, and the headings under it by as many levels. |
+| `heading-unmarked` | guided | Gives the line Word's own heading style. The look set on the words themselves stays. A style the file does not have is added. Any other line can be made a heading the same way, by its number. The suggested level is one below the headings the line is under, counted as they are once their own levels are put right. Lines set the same way (centred or not, size, bold) get the same level, and one at the left gets the level below a centred one. |
+| `heading-start`, `heading-order` | guided | Moves the heading to the level that follows, and the headings the file had under it by as many levels. A new heading keeps the level it was given. |
 | `heading-deep` | guided | Moves the heading to level 6. |
 | `heading-empty` | guided | Takes the empty heading out; when it holds something else, makes it ordinary text. |
 | `alt-missing`, `alt-weak` | manual | Writes the description, or marks the picture as decorative. A placeholder such as "image" is refused. |

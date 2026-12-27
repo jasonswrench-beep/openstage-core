@@ -91,25 +91,25 @@ struct Para {
     /// In a real list.
     listed: bool,
     justified: bool,
+    centred: bool,
     style: String,
     /// The smallest size of its words, in half-points, when it is known.
     size: Option<u32>,
     bold: bool,
 }
 
-fn para(w: &Word, node: usize, number: usize) -> Para {
-    let d = w.d;
+fn para(d: &Dom, styles: &Styles, node: usize, number: usize) -> Para {
     let ppr = d.element_children(node).find(|&x| d.local(x) == Some("ppr"));
-    let pstyle = w.styles.paragraph(style_id(d, ppr, "pstyle"));
+    let pstyle = styles.paragraph(style_id(d, ppr, "pstyle"));
     let mut own = WStyle::default();
     if let Some(pp) = ppr {
         para_props(d, pp, &mut own);
     }
-    let chain = w.styles.chain(pstyle);
+    let chain = styles.chain(pstyle);
     let direct = ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("outlinelvl"))).and_then(|o| d.attr_local(o, "val")).and_then(|v| v.parse::<u8>().ok());
     let heading = match direct {
         Some(l) => l < 9,
-        None => w.styles.heading_level(pstyle).is_some(),
+        None => styles.heading_level(pstyle).is_some(),
     };
     let mut rs = Vec::new();
     runs(d, node, &mut rs);
@@ -117,7 +117,7 @@ fn para(w: &Word, node: usize, number: usize) -> Para {
     for r in rs {
         let t = run_text(d, r);
         if !t.trim().is_empty() {
-            let look = w.styles.run_look(d, pstyle, d.element_children(r).find(|&x| d.local(x) == Some("rpr")));
+            let look = styles.run_look(d, pstyle, d.element_children(r).find(|&x| d.local(x) == Some("rpr")));
             bold &= look.bold == Some(true);
             match look.size {
                 Some(z) => size = Some(size.map_or(z, |s| s.min(z))),
@@ -132,7 +132,8 @@ fn para(w: &Word, node: usize, number: usize) -> Para {
         number,
         heading,
         listed: own.numbered.or_else(|| chain.iter().find_map(|s| s.numbered)).unwrap_or(false),
-        justified: own.justified.or_else(|| chain.iter().find_map(|s| s.justified)).or(w.styles.defaults.justified).unwrap_or(false),
+        justified: own.justified.or_else(|| chain.iter().find_map(|s| s.justified)).or(styles.defaults.justified).unwrap_or(false),
+        centred: own.centred.or_else(|| chain.iter().find_map(|s| s.centred)).or(styles.defaults.centred).unwrap_or(false),
         style: chain.first().map(|s| s.name.to_ascii_lowercase()).unwrap_or_default(),
         size: if sized { size } else { None },
         bold: bold && words,
@@ -150,7 +151,7 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
     let d = w.d;
     let at = |object: String| Where { file: Some(w.main.to_string()), object: Some(object), ..Where::default() };
     let numbers: BTreeMap<usize, usize> = d.find_all("w:p").into_iter().enumerate().map(|(i, p)| (p, i + 1)).collect();
-    let paras: BTreeMap<usize, Para> = numbers.iter().filter(|(&p, _)| !in_fallback(d, p)).map(|(&p, &n)| (p, para(w, p, n))).collect();
+    let paras: BTreeMap<usize, Para> = numbers.iter().filter(|(&p, _)| !in_fallback(d, p)).map(|(&p, &n)| (p, para(d, w.styles, p, n))).collect();
     let place = |p: &Para| at(format!("paragraph {}", p.number));
 
     let mut body = Vec::new();
@@ -218,11 +219,21 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         }
     }
     let usual = sizes.iter().max_by_key(|(_, n)| **n).map(|(z, _)| *z);
+    let mut named = false;
     let looks: Vec<bool> = with_words
         .iter()
         .map(|b| {
-            let Block::Para(n) = b else { return false };
+            let Block::Para(n) = b else {
+                named = false;
+                return false;
+            };
             let p = &paras[n];
+            // The number of a table or figure, with its title on the same line or on the next one.
+            let number = numbered_caption(&p.text);
+            let title = std::mem::replace(&mut named, number == Some(false));
+            if number.is_some() || title {
+                return false;
+            }
             if !p.heading {
                 c.check("heading-unmarked");
             }
@@ -280,6 +291,34 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
     objects(w, c);
     language(w, &paras, c);
     settings(w, c);
+}
+
+/// Whether a line begins as a caption does, "Table 1" or "Figure 4.2.", and whether its title is on it too.
+fn numbered_caption(text: &str) -> Option<bool> {
+    let t = squash(text);
+    let mut words = t.split(' ');
+    let what = words.next()?.to_lowercase();
+    if !matches!(what.trim_end_matches('.'), "table" | "figure" | "fig") {
+        return None;
+    }
+    let number = words.next()?;
+    // "1", "4.2.", "A1" or "S3:", and not "Table of Contents".
+    let digits = number.strip_prefix(|c: char| c.is_ascii_uppercase()).unwrap_or(number);
+    (digits.starts_with(|c: char| c.is_ascii_digit()) && digits.chars().all(|c| c.is_ascii_digit() || ".-:)".contains(c))).then(|| words.next().is_some())
+}
+
+/// How a paragraph is set, to tell which of a file's lines are headings of the same level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Look {
+    pub(crate) centred: bool,
+    /// In half-points, when it is known.
+    pub(crate) size: Option<u32>,
+    pub(crate) bold: bool,
+}
+
+pub(crate) fn look(d: &Dom, styles: &Styles, node: usize) -> Look {
+    let p = para(d, styles, node, 0);
+    Look { centred: p.centred, size: p.size, bold: p.bold }
 }
 
 fn looks_like_heading(p: &Para, usual: Option<u32>) -> bool {
