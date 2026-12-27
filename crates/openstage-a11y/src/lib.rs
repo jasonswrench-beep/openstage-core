@@ -196,7 +196,7 @@ pub fn check_path(path: &Path, options: &Options) -> Result<Report, Error> {
     let max = options.max_file_bytes;
     let load = move |href: &str| -> Option<String> {
         let rel = paths::resolve("", href)?;
-        read_limited(&folder.join(rel), max.min(16 * 1024 * 1024)).ok().map(|b| text_of(&b))
+        read_limited(&paths::on_disk(&folder, &rel)?, max.min(16 * 1024 * 1024)).ok().map(|b| text_of(&b))
     };
     check_with(&name, &bytes, options, &load)
 }
@@ -252,7 +252,7 @@ fn check_site(root: &Path, options: &Options) -> Result<Report, Error> {
         let folder = paths::dir(page);
         let load = |href: &str| -> Option<String> {
             let rel = paths::resolve(&folder, href)?;
-            read_limited(&root.join(rel), 16 * 1024 * 1024).ok().map(|b| text_of(&b))
+            read_limited(&paths::on_disk(root, &rel)?, 16 * 1024 * 1024).ok().map(|b| text_of(&b))
         };
         let sheet = html::sheet_for(page, &dom, &load);
         let mut one = Collector::new("html");

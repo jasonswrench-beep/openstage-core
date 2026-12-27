@@ -1289,7 +1289,7 @@ impl<'a> Job<'a> {
         }
         let name = format!("/{path}");
         if !t.all("Override").into_iter().any(|o| t.attr(o, "PartName").map_or(false, |p| p.eq_ignore_ascii_case(&name))) {
-            t.insert(t.root(), None, &format!("<Override PartName=\"{name}\" ContentType=\"{kind}\"/>"));
+            t.insert(t.root(), None, &format!("<Override PartName=\"{}\" ContentType=\"{kind}\"/>", escape(&name, true)));
         }
         let t = self.part_to_change(rels)?;
         if t.name(t.root()) != "Relationships" {

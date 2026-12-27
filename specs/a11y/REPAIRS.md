@@ -85,7 +85,8 @@ openstage-a11y repair syllabus.docx --to "syllabus - accessible.docx" --choices 
 of the report, for a Word file, a presentation or a web page: `lines` (the words at the place, marked `here`, and those around
 it), `table` (its first rows) and `size`, `picture` (its name, what it is, and the image when it is a kind a web page can show),
 and `code` (the tag, in a web page). A finding about the whole file has none of them. A picture on another website is named and
-not fetched: `load` is asked only for files in the page's own folder.
+not fetched: `load` is asked only for files in the page's own folder, and never for another computer, a drive or a device; a
+program that reads them from a disk uses `paths::on_disk`, which holds to the same.
 
 ## How it is tested
 
