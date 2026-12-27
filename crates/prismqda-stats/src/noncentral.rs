@@ -1,89 +1,112 @@
-//! The noncentral t distribution, and from it the exact interval of Cohen's d (Steiger and Fouladi, 1997).
+//! The noncentral t distribution, computed from its definition, and from it the exact interval of Cohen's d (Steiger and
+//! Fouladi, 1997).
+//!
+//! T = (Z + δ) / S, where Z is standard normal and S = √(χ²_df / df) is independent of it (Johnson and Welch, 1940). Given
+//! S = s, T <= t exactly when Z <= ts − δ, so
+//!
+//! ```text
+//! P(T <= t) = ∫₀^∞ Φ(ts − δ) f(s) ds,    f(s) = 2 (df/2)^(df/2) / Γ(df/2) · s^(df−1) · exp(−df s²/2)
+//! ```
+//!
+//! The integral is taken by 16-point Gauss-Legendre quadrature on panels that cover the mass of f and close in on
+//! s = δ/t, where Φ turns from 0 to 1. It was written for Prism Power from the definition above: it uses no code from R or
+//! from any other package, and is compared with R by output only.
 
-use crate::dist::{beta_inc, ln_gamma, norm_cdf, norm_sf, t_cdf};
+use std::f64::consts::PI;
+use std::sync::OnceLock;
 
-const LN_SQRT_PI: f64 = 0.572_364_942_924_700_1;
-const SQRT_2_OVER_PI: f64 = 0.797_884_560_802_865_4;
+use crate::dist::{ln_gamma, norm_cdf, t_cdf};
 
-/// P(T <= t) for the noncentral t distribution with `df` degrees of freedom and noncentrality `ncp`: the series of Lenth's
-/// AS 243, which R's `pt(q, df, ncp)` uses.
+/// P(T <= t) for the noncentral t distribution with `df` degrees of freedom and noncentrality `ncp`. It is meant for one
+/// degree of freedom or more, which every t test has; below that it loses digits.
 pub fn t_cdf_noncentral(t: f64, df: f64, ncp: f64) -> f64 {
-    if t.is_nan() || df.is_nan() || ncp.is_nan() || df <= 0.0 {
+    if t.is_nan() || !ncp.is_finite() || !df.is_finite() || df <= 0.0 {
         return f64::NAN;
+    }
+    if t.is_infinite() {
+        return if t > 0.0 { 1.0 } else { 0.0 };
     }
     if ncp == 0.0 {
         return t_cdf(t, df);
     }
-    if t.is_infinite() {
-        return if t < 0.0 { 0.0 } else { 1.0 };
-    }
-    let (negdel, tt, del) = if t >= 0.0 {
-        (false, t, ncp)
-    } else {
-        // The left tail is no larger than the normal tail at zero, which for a large ncp is zero.
-        if ncp > 40.0 {
-            return 0.0;
+    // Work in u = s − 1, which keeps the digits of a narrow density when df is large.
+    let spread = 1.0 / (2.0 * df).sqrt();
+    let lo = (-14.0 * spread).max(-1.0);
+    let hi = 14.0 * spread;
+    let mut edges: Vec<f64> = (0..=24).map(|i| lo + (hi - lo) * i as f64 / 24.0).collect();
+    if t != 0.0 {
+        let turn = ncp / t - 1.0;
+        let width = 1.0 / t.abs();
+        for k in [0.0, 1.0, 2.0, 4.0, 8.0, 16.0] {
+            edges.extend([turn - k * width, turn + k * width].into_iter().filter(|e| *e > lo && *e < hi));
         }
-        (true, -t, -ncp)
+    }
+    // Welch's degrees of freedom are rarely whole, and s^(df−1) then has no smooth start at s = 0 when df is small. Panels
+    // that shrink towards 0 keep its digits.
+    if lo == -1.0 && df < 12.0 && df.fract() != 0.0 {
+        let first = (hi - lo) / 24.0;
+        edges.extend((1..=16).map(|k| first * 0.25f64.powi(k) - 1.0));
+    }
+    edges.sort_by(f64::total_cmp);
+    let ln_scale = ln_density_at_one(df);
+    let mut total = 0.0;
+    for pair in edges.windows(2) {
+        let (mid, half) = ((pair[0] + pair[1]) / 2.0, (pair[1] - pair[0]) / 2.0);
+        if half <= 0.0 {
+            continue;
+        }
+        for (x, w) in nodes() {
+            let u = mid + half * x;
+            // A panel can be so thin that rounding puts a node on s = 0, where the density has no logarithm.
+            if u <= -1.0 {
+                continue;
+            }
+            let ln_s = u.ln_1p();
+            let density = (ln_scale + df * (ln_s - u - u * u / 2.0) - ln_s).exp();
+            total += w * half * density * norm_cdf(t * (1.0 + u) - ncp);
+        }
+    }
+    total.clamp(0.0, 1.0)
+}
+
+/// ln f(1) = ln 2 + a ln a − a − lnΓ(a), with a = df/2. For larger a the Stirling series is subtracted by hand, because
+/// the large terms cancel.
+fn ln_density_at_one(df: f64) -> f64 {
+    let a = df / 2.0;
+    let rest = if a < 20.0 {
+        a * a.ln() - a - ln_gamma(a)
+    } else {
+        let i2 = 1.0 / (a * a);
+        0.5 * (a / (2.0 * PI)).ln() - (1.0 / 12.0 - i2 * (1.0 / 360.0 - i2 * (1.0 / 1260.0 - i2 / 1680.0))) / a
     };
-    let lower = !negdel;
-    // Very large df or ncp: the normal approximation of Abramowitz and Stegun 26.7.10.
-    if df > 4e5 || del * del > 2.0 * std::f64::consts::LN_2 * 1021.0 {
-        let s = 1.0 / (4.0 * df);
-        let z = (tt * (1.0 - s) - del) / (1.0 + tt * tt * 2.0 * s).sqrt();
-        return if lower { norm_cdf(z) } else { norm_sf(z) };
-    }
-    let mut x = t * t;
-    x /= x + df;
-    let mut tnc;
-    if x > 0.0 {
-        let lambda = del * del;
-        let mut p = 0.5 * (-0.5 * lambda).exp();
-        if p == 0.0 {
-            return if lower { 0.0 } else { 1.0 };
-        }
-        let mut q = SQRT_2_OVER_PI * p * del;
-        let mut s = 0.5 - p;
-        if s < 1e-7 {
-            s = -0.5 * (-0.5 * lambda).exp_m1();
-        }
-        let mut a = 0.5;
-        let b = 0.5 * df;
-        let rxb = (df / (t * t + df)).powf(b);
-        let albeta = LN_SQRT_PI + ln_gamma(b) - ln_gamma(0.5 + b);
-        let mut xodd = beta_inc(x, a, b);
-        let mut godd = 2.0 * rxb * (a * x.ln() - albeta).exp();
-        tnc = b * x;
-        let mut xeven = if tnc < f64::EPSILON { tnc } else { 1.0 - rxb };
-        let mut geven = tnc * rxb;
-        tnc = p * xodd + q * xeven;
-        for it in 1..=1000 {
-            a += 1.0;
-            xodd -= godd;
-            xeven -= geven;
-            godd *= x * (a + b - 1.0) / a;
-            geven *= x * (a + b - 0.5) / (a + 0.5);
-            p *= lambda / (2.0 * it as f64);
-            q *= lambda / (2.0 * it as f64 + 1.0);
-            tnc += p * xodd + q * xeven;
-            s -= p;
-            if s < -1e-10 {
-                break;
+    std::f64::consts::LN_2 + rest
+}
+
+/// The nodes and weights of 16-point Gauss-Legendre quadrature on [−1, 1]: the roots of the Legendre polynomial P₁₆, by
+/// Newton's method.
+fn nodes() -> &'static [(f64, f64); 16] {
+    static NODES: OnceLock<[(f64, f64); 16]> = OnceLock::new();
+    NODES.get_or_init(|| {
+        const N: usize = 16;
+        std::array::from_fn(|i| {
+            let mut x = (PI * (i as f64 + 0.75) / (N as f64 + 0.5)).cos();
+            let mut slope = 0.0;
+            for _ in 0..50 {
+                let (mut before, mut p) = (1.0, x);
+                for k in 2..=N {
+                    let k = k as f64;
+                    (before, p) = (p, ((2.0 * k - 1.0) * x * p - (k - 1.0) * before) / k);
+                }
+                slope = N as f64 * (x * p - before) / (x * x - 1.0);
+                let step = p / slope;
+                x -= step;
+                if step.abs() < 1e-16 {
+                    break;
+                }
             }
-            if s >= 0.0 && (2.0 * s * (xodd - godd)).abs() < 1e-12 {
-                break;
-            }
-        }
-    } else {
-        tnc = 0.0;
-    }
-    tnc += norm_cdf(-del);
-    let v = tnc.min(1.0);
-    if lower {
-        v
-    } else {
-        0.5 - v + 0.5
-    }
+            (x, 2.0 / ((1.0 - x * x) * slope * slope))
+        })
+    })
 }
 
 /// The root of a decreasing function between `lo` and `hi`, by bisection to full precision.

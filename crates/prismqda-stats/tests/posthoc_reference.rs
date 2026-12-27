@@ -155,14 +155,32 @@ fn exact_spearman_and_kendall_match_r() {
 #[test]
 fn the_noncentral_t_matches_r() {
     let d = load();
-    within("pt(q, df, ncp)", 1e-8, rows(&d["pnt"]).into_iter().filter(|r| r[3] > 1e-6 && r[3] < 1.0 - 1e-6).map(|r| (format!("q={} df={} ncp={}", r[0], r[1], r[2]), t_cdf_noncentral(r[0], r[1], r[2]), r[3])));
-    // Near 0 and 1 it is compared by absolute error: the series stops at an error of 1e-12 (R's own limit), and R warns that
-    // it has lost its precision there.
+    within("pt(q, df, ncp)", 1e-8, rows(&d["pnt"]).into_iter().filter(|r| r[3] > 1e-4 && r[3] < 1.0 - 1e-4).map(|r| (format!("q={} df={} ncp={}", r[0], r[1], r[2]), t_cdf_noncentral(r[0], r[1], r[2]), r[3])));
+    // Near 0 and 1 it is compared by absolute error, because R's own is up to about 1e-12 there: against the definition, its
+    // pt(-4, 200, 0.8) is right to 6 digits and this crate's to 14 (the next test).
     for r in rows(&d["pnt"]) {
         let got = t_cdf_noncentral(r[0], r[1], r[2]);
         assert!((got - r[3]).abs() < 1e-11, "q={} df={} ncp={}: {got:e} against {:e}", r[0], r[1], r[2], r[3]);
     }
     assert!(noncentral_t_interval(f64::NAN, 5.0, 0.95).is_none());
+}
+
+/// Far out, with many degrees of freedom, R's `pt` runs out of terms: it gives 0.99999999999918 here and warns that it may
+/// not be exact. These values are from R's `integrate` on the definition instead (make_noncentral_reference.R).
+#[test]
+fn the_noncentral_t_holds_where_the_series_does_not() {
+    for (t, df, ncp, want) in [
+        (40.0, 100000.0, 36.0, 0.999966117523721),
+        (30.0, 5000.0, 28.0, 0.972210691804833),
+        (-1.0, 20.0, 3.0, 4.061502127026288e-05),
+        (45.0, 60.0, 38.0, 0.9493446034928564),
+        (-4.0, 200.0, 0.8, 1.279758499618592e-06),
+    ] {
+        let got = t_cdf_noncentral(t, df, ncp);
+        assert!(relative(got, want) < 1e-11, "t={t} df={df} ncp={ncp}: {got:e} against {want:e}");
+    }
+    assert_eq!((t_cdf_noncentral(f64::INFINITY, 5.0, 2.0), t_cdf_noncentral(f64::NEG_INFINITY, 5.0, 2.0)), (1.0, 0.0));
+    assert!(t_cdf_noncentral(1.0, 0.0, 2.0).is_nan() && t_cdf_noncentral(1.0, 5.0, f64::NAN).is_nan());
 }
 
 #[test]
