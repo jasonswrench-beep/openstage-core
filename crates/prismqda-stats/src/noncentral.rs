@@ -33,23 +33,30 @@ pub fn t_cdf_noncentral(t: f64, df: f64, ncp: f64) -> f64 {
     if df > 1e12 {
         return norm_cdf((t - ncp) / (1.0 + t * t / (2.0 * df)).sqrt());
     }
+    // Panels close in on s = ncp/t, where Φ turns.
+    let mut turns = Vec::new();
+    if t != 0.0 {
+        for k in [0.0, 1.0, 2.0, 4.0, 8.0, 16.0] {
+            turns.extend([(ncp - k) / t, (ncp + k) / t]);
+        }
+    }
+    over_scale(df, 24, &turns, |s| norm_cdf(t * s - ncp)).clamp(0.0, 1.0)
+}
+
+/// The mean of g(S), where S = √(χ²_df / df): the integral of g times the density of S, over `panels` equal panels that
+/// cover the density's mass, cut again at the values of s in `cuts`.
+pub(crate) fn over_scale(df: f64, panels: usize, cuts: &[f64], g: impl Fn(f64) -> f64) -> f64 {
     // Work in u = s − 1, which keeps the digits of a narrow density when df is large.
     let spread = 1.0 / (2.0 * df).sqrt();
     let lo = (-14.0 * spread).max(-1.0);
     let hi = 14.0 * spread;
-    let mut edges: Vec<f64> = (0..=24).map(|i| lo + (hi - lo) * i as f64 / 24.0).collect();
-    if t != 0.0 {
-        let turn = ncp / t - 1.0;
-        let width = 1.0 / t.abs();
-        for k in [0.0, 1.0, 2.0, 4.0, 8.0, 16.0] {
-            edges.extend([turn - k * width, turn + k * width].into_iter().filter(|e| *e > lo && *e < hi));
-        }
-    }
+    let width = (hi - lo) / panels as f64;
+    let mut edges: Vec<f64> = (0..=panels).map(|i| lo + width * i as f64).collect();
+    edges.extend(cuts.iter().map(|s| s - 1.0).filter(|u| *u > lo && *u < hi));
     // Welch's degrees of freedom are rarely whole, and s^(df−1) then has no smooth start at s = 0 when df is small. Panels
     // that shrink towards 0 keep its digits.
     if lo == -1.0 && df < 12.0 && df.fract() != 0.0 {
-        let first = (hi - lo) / 24.0;
-        edges.extend((1..=16).map(|k| first * 0.25f64.powi(k) - 1.0));
+        edges.extend((1..=16).map(|k| width * 0.25f64.powi(k) - 1.0));
     }
     edges.sort_by(f64::total_cmp);
     let ln_scale = ln_density_at_one(df);
@@ -67,10 +74,13 @@ pub fn t_cdf_noncentral(t: f64, df: f64, ncp: f64) -> f64 {
             }
             let ln_s = u.ln_1p();
             let density = (ln_scale + df * (ln_s - u - u * u / 2.0) - ln_s).exp();
-            total += w * half * density * norm_cdf(t * (1.0 + u) - ncp);
+            // What lies this far out adds nothing, so g needn't be worked out there.
+            if density * spread > 1e-20 {
+                total += w * half * density * g(1.0 + u);
+            }
         }
     }
-    total.clamp(0.0, 1.0)
+    total
 }
 
 /// ln f(1) = ln 2 + a ln a − a − lnΓ(a), with a = df/2. For larger a the Stirling series is subtracted by hand, because

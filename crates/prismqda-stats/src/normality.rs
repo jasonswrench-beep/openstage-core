@@ -1,5 +1,8 @@
-//! The Shapiro-Wilk test of normality, by Royston's algorithm AS R94 (1995), as R's `shapiro.test` computes it. Good for
-//! samples of 3 to 5,000 values.
+//! The Shapiro-Wilk test of normality (Shapiro and Wilk, 1965), with the weights and the p-value that Royston (1995) gives
+//! as published formulas (Applied Statistics 44, algorithm AS R94). Good for samples of 3 to 5,000 values.
+//!
+//! The code is written from those formulas. It uses none from R or from any other package, and is compared with R's
+//! `shapiro.test` by output only.
 
 use crate::dist::{norm_quantile, norm_sf};
 
@@ -13,23 +16,61 @@ pub struct ShapiroWilk {
     pub p: f64,
 }
 
-fn poly(cc: &[f64], x: f64) -> f64 {
-    let nord = cc.len();
-    let mut ret = cc[0];
-    if nord > 1 {
-        let mut p = x * cc[nord - 1];
-        for j in (1..nord - 1).rev() {
-            p = (p + cc[j]) * x;
-        }
-        ret += p;
+/// c[0] + c[1] x + c[2] x² + ...
+fn polynomial(c: &[f64], x: f64) -> f64 {
+    c.iter().rev().fold(0.0, |sum, c| sum * x + c)
+}
+
+/// The weights of the upper half of the sorted sample, from its largest value inwards. The lower half has the same ones,
+/// negative. Those of the whole sample square to a total of 1.
+fn weights(n: usize) -> Vec<f64> {
+    if n == 3 {
+        return vec![std::f64::consts::FRAC_1_SQRT_2];
     }
-    ret
+    let nf = n as f64;
+    // Blom's approximation of where the sorted values of a normal sample are expected.
+    let expected: Vec<f64> = (0..n / 2).map(|i| -norm_quantile((i as f64 + 1.0 - 0.375) / (nf + 0.25))).collect();
+    let squares = 2.0 * expected.iter().map(|m| m * m).sum::<f64>();
+    // The outermost weight, and from six values on the next one too, is corrected by a polynomial in 1/√n.
+    let u = 1.0 / nf.sqrt();
+    let mut out = vec![expected[0] / squares.sqrt() + polynomial(&[0.0, 0.221_157, -0.147_981, -2.071_190, 4.434_685, -2.706_056], u)];
+    if n > 5 {
+        out.push(expected[1] / squares.sqrt() + polynomial(&[0.0, 0.042_981, -0.293_762, -1.752_461, 5.682_633, -3.582_633], u));
+    }
+    // The rest stay in proportion to the expected values and share what is left of the total.
+    let corrected = out.len();
+    let left = 1.0 - 2.0 * out.iter().map(|a| a * a).sum::<f64>();
+    let theirs = squares - 2.0 * expected[..corrected].iter().map(|m| m * m).sum::<f64>();
+    out.extend(expected[corrected..].iter().map(|m| m * (left / theirs).sqrt()));
+    out
+}
+
+/// The p-value of W, given 1 - W, which keeps the digits of a W near 1. The transformed statistic is taken as normal, with
+/// a mean and a spread that Royston fitted for each sample size.
+fn p_value(n: usize, one_minus_w: f64) -> f64 {
+    let nf = n as f64;
+    if n == 3 {
+        // Exact: W can't be under 3/4.
+        let angle = (1.0 - one_minus_w).sqrt().asin() - 0.75f64.sqrt().asin();
+        return (6.0 / std::f64::consts::PI * angle).clamp(0.0, 1.0);
+    }
+    let (value, mean, ln_spread) = if n <= 11 {
+        let room = 0.459 * nf - 2.273 - one_minus_w.ln();
+        if room <= 0.0 {
+            return 1e-99; // a W too small for the formula
+        }
+        (-room.ln(), polynomial(&[0.5440, -0.399_78, 0.025_054, -0.000_671_4], nf), polynomial(&[1.3822, -0.778_57, 0.062_767, -0.002_032_2], nf))
+    } else {
+        let l = nf.ln();
+        (one_minus_w.ln(), polynomial(&[-1.5861, -0.310_82, -0.083_751, 0.003_891_5], l), polynomial(&[-0.4803, -0.082_676, 0.003_030_2], l))
+    };
+    norm_sf((value - mean) / ln_spread.exp())
 }
 
 /// The Shapiro-Wilk test of the finite values of `x`. None under 3 values, over 5,000, or when every value is the same.
 pub fn shapiro_wilk(x: &[f64]) -> Option<ShapiroWilk> {
     let mut x: Vec<f64> = x.iter().copied().filter(|v| v.is_finite()).collect();
-    x.sort_by(|a, b| a.partial_cmp(b).expect("finite values"));
+    x.sort_by(f64::total_cmp);
     let n = x.len();
     if !(3..=5000).contains(&n) {
         return None;
@@ -38,85 +79,18 @@ pub fn shapiro_wilk(x: &[f64]) -> Option<ShapiroWilk> {
     if range < 1e-19 {
         return None;
     }
-    const G: [f64; 2] = [-2.273, 0.459];
-    const C1: [f64; 6] = [0.0, 0.221_157, -0.147_981, -2.071_19, 4.434_685, -2.706_056];
-    const C2: [f64; 6] = [0.0, 0.042_981, -0.293_762, -1.752_461, 5.682_633, -3.582_633];
-    const C3: [f64; 4] = [0.544, -0.399_78, 0.025_054, -6.714e-4];
-    const C4: [f64; 4] = [1.3822, -0.778_57, 0.062_767, -0.002_032_2];
-    const C5: [f64; 4] = [-1.5861, -0.310_82, -0.083_751, 0.003_891_5];
-    const C6: [f64; 3] = [-0.4803, -0.082_676, 0.003_030_2];
-    let an = n as f64;
-    let nn2 = n / 2;
-    // The coefficients of the half that is above the middle, 1-based as in the algorithm.
-    let mut a = vec![0.0; nn2 + 1];
-    if n == 3 {
-        a[1] = std::f64::consts::FRAC_1_SQRT_2;
-    } else {
-        let an25 = an + 0.25;
-        let mut summ2 = 0.0;
-        for (i, slot) in a.iter_mut().enumerate().skip(1) {
-            *slot = norm_quantile((i as f64 - 0.375) / an25);
-            summ2 += *slot * *slot;
-        }
-        summ2 *= 2.0;
-        let ssumm2 = summ2.sqrt();
-        let rsn = 1.0 / an.sqrt();
-        let a1 = poly(&C1, rsn) - a[1] / ssumm2;
-        let (i1, fac);
-        if n > 5 {
-            i1 = 3;
-            let a2 = -a[2] / ssumm2 + poly(&C2, rsn);
-            fac = ((summ2 - 2.0 * (a[1] * a[1]) - 2.0 * (a[2] * a[2])) / (1.0 - 2.0 * (a1 * a1) - 2.0 * (a2 * a2))).sqrt();
-            a[2] = a2;
-        } else {
-            i1 = 2;
-            fac = ((summ2 - 2.0 * (a[1] * a[1])) / (1.0 - 2.0 * (a1 * a1))).sqrt();
-        }
-        a[1] = a1;
-        for slot in a.iter_mut().skip(i1) {
-            *slot /= -fac;
-        }
-    }
-    // The full antisymmetric vector of coefficients: the smallest values weigh negative, the largest positive.
-    let mut c = vec![0.0; n];
-    for i in 0..nn2 {
-        c[i] = -a[i + 1];
-        c[n - 1 - i] = a[i + 1];
-    }
-    let sa = c.iter().sum::<f64>() / an;
-    let sx = x.iter().map(|v| v / range).sum::<f64>() / an;
-    let (mut ssa, mut ssx, mut sax) = (0.0, 0.0, 0.0);
-    for i in 0..n {
-        let asa = c[i] - sa;
-        let xsx = x[i] / range - sx;
-        ssa += asa * asa;
-        ssx += xsx * xsx;
-        sax += asa * xsx;
-    }
-    // 1 - W is computed on its own, so that a W very near 1 keeps its digits.
-    let ssassx = (ssa * ssx).sqrt();
-    let w1 = (ssassx - sax) * (ssassx + sax) / (ssa * ssx);
-    let w = 1.0 - w1;
-    if n == 3 {
-        const PI6: f64 = 1.909_859_317_102_74;
-        const STQR: f64 = std::f64::consts::FRAC_PI_3;
-        let p = (PI6 * (w.sqrt().asin() - STQR)).max(0.0);
-        return Some(ShapiroWilk { n, w, p });
-    }
-    let mut y = w1.ln();
-    let xx = an.ln();
-    let (m, s);
-    if n <= 11 {
-        let gamma = poly(&G, an);
-        if y >= gamma {
-            return Some(ShapiroWilk { n, w, p: 1e-99 });
-        }
-        y = -(gamma - y).ln();
-        m = poly(&C3, an);
-        s = poly(&C4, an).exp();
-    } else {
-        m = poly(&C5, xx);
-        s = poly(&C6, xx).exp();
-    }
-    Some(ShapiroWilk { n, w, p: norm_sf((y - m) / s) })
+    // W is the squared correlation of the sorted values with their weights. With both scaled to length 1, 1 - W is the
+    // squared length of what the weights leave unexplained, which is found without subtracting from 1.
+    let a = weights(n);
+    let mean = x.iter().map(|v| v / range).sum::<f64>() / n as f64;
+    let centered: Vec<f64> = x.iter().map(|v| v / range - mean).collect();
+    let length = centered.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let weight = |i: usize| {
+        let outward = i.min(n - 1 - i);
+        if outward >= a.len() { 0.0 } else if i < n / 2 { -a[outward] } else { a[outward] }
+    };
+    let size = (0..n).map(|i| weight(i) * weight(i)).sum::<f64>().sqrt();
+    let correlation = centered.iter().enumerate().map(|(i, v)| v / length * weight(i) / size).sum::<f64>();
+    let one_minus_w = centered.iter().enumerate().map(|(i, v)| (v / length - correlation * weight(i) / size).powi(2)).sum::<f64>();
+    Some(ShapiroWilk { n, w: 1.0 - one_minus_w, p: p_value(n, one_minus_w) })
 }
