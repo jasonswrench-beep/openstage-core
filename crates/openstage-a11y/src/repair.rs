@@ -14,12 +14,13 @@
 use crate::contrast::{hex, parse_css_color, ratio, Rgb};
 use crate::dom::{squash, Dom};
 use crate::html::{lang_tag_ok, placeholder_alt, placeholder_title};
-use crate::ooxml::{heading_of, read_docx, rel_target, style_id, WStyle, WordFile};
+use crate::ooxml::{para_props, heading_of, read_docx, rel_target, style_id, WStyle, WordFile};
+use crate::outline::{outlines, Item};
 use crate::paths::dir;
 use crate::report::{Collector, Finding, Input, Report};
-use crate::text::{marker, other_language, short, tag_for, Marker, SMALL_POINTS};
+use crate::text::{other_language, short, tag_for, Marker, SMALL_POINTS};
 use crate::tree::{escape, Tree};
-use crate::word::{look, run_text, runs, Look};
+use crate::word::{look, run_text, runs, stand, typed_line, Look};
 use crate::zip::Zip;
 use crate::{check_bytes, kind_of, Error, Options};
 use serde::{Deserialize, Serialize};
@@ -194,6 +195,7 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
             Err(reason) => skipped.push(Skipped { id: c.id, reason }),
         }
     }
+    job.count_captions();
     let new = job.write().map_err(Error::Damaged)?;
     let after = check_bytes(name, &new, options)?;
     Ok(Repaired { bytes: new, done, skipped, before: job.report, after })
@@ -208,10 +210,6 @@ const RPR: &[&str] = &[
     "w:rStyle", "w:rFonts", "w:b", "w:bCs", "w:i", "w:iCs", "w:caps", "w:smallCaps", "w:strike", "w:dstrike", "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:noProof", "w:snapToGrid", "w:vanish", "w:webHidden",
     "w:color", "w:spacing", "w:w", "w:kern", "w:position", "w:sz", "w:szCs", "w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang", "w:eastAsianLayout",
     "w:specVanish", "w:oMath",
-];
-const TBLPR: &[&str] = &[
-    "w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual", "w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW", "w:jc", "w:tblCellSpacing", "w:tblInd", "w:tblBorders", "w:shd", "w:tblLayout", "w:tblCellMar",
-    "w:tblLook", "w:tblCaption", "w:tblDescription", "w:tblPrChange",
 ];
 /// In a row's properties only the marks of tracked changes have a place: the end.
 const TRPR: &[&str] = &["w:tblHeader", "w:ins", "w:del", "w:trPrChange"];
@@ -247,6 +245,40 @@ struct Job<'a> {
     controls: Vec<usize>,
     /// The headings as they stand, by paragraph.
     levels: BTreeMap<usize, u8>,
+    /// The numbers of the captions written, as they are shown until Word counts them itself.
+    numbers: Vec<usize>,
+}
+
+/// Where a table's title is now.
+enum Title {
+    /// The line (or the number and the line) above it, which is only its title.
+    Lines(Vec<usize>),
+    /// Its first row, one cell across the table.
+    Row(usize),
+    /// A heading above it, which stays.
+    Near,
+}
+
+/// One level of a list as Word counts it.
+#[derive(Clone)]
+struct Level {
+    /// `(1)`, `a.`, `I.`; for a bullet, the bullet.
+    shape: String,
+    bullet: bool,
+    start: u32,
+    left: i32,
+    hanging: i32,
+}
+
+/// How wide a typed mark is, in twentieths of a point, in letters of a size in half-points.
+fn width(mark: &str, size: u32) -> i32 {
+    let em = |c: char| match c {
+        'i' | 'l' | 'j' | '.' | ',' | ')' | '(' | '-' => 333,
+        'I' => 333,
+        c if c.is_uppercase() => 722,
+        _ => 556,
+    };
+    (mark.chars().map(em).sum::<i32>() + 250) * size as i32 / 100
 }
 
 impl<'a> Job<'a> {
@@ -285,6 +317,7 @@ impl<'a> Job<'a> {
             zip, file, report, nodes, doc, same, levels,
             parts: BTreeMap::new(),
             changed: BTreeSet::new(),
+            numbers: Vec::new(),
             name: short_name,
         })
     }
@@ -306,6 +339,18 @@ impl<'a> Job<'a> {
             _ => return None,
         };
         n.parse::<usize>().ok()?.checked_sub(1).and_then(|n| list.get(n).copied())
+    }
+
+    /// What each element of `doc` is for the checks.
+    fn back(&self) -> BTreeMap<usize, usize> {
+        self.same.iter().map(|(&t, &o)| (o, t)).collect()
+    }
+
+    /// What is typed as a list in these lines.
+    fn typed(&self, lines: &[usize]) -> Vec<Vec<Item>> {
+        let back = self.back();
+        let lines: Vec<_> = lines.iter().map(|p| typed_line(&self.file.d, &self.file.styles, back[p])).collect();
+        outlines(&lines)
     }
 
     fn words(&self, n: usize) -> String {
@@ -334,7 +379,7 @@ impl<'a> Job<'a> {
     /// Lines set the same way get the same level, and one at the left gets the level below a centred one.
     fn suggested_levels(&self) -> BTreeMap<usize, u8> {
         let lines: BTreeSet<usize> = self.report.findings.iter().filter(|f| f.rule == "heading-unmarked").filter_map(|f| self.numbered(f)).collect();
-        let theirs: BTreeMap<usize, usize> = self.same.iter().map(|(&t, &o)| (o, t)).collect();
+        let theirs = self.back();
         let mut out = BTreeMap::new();
         // The levels of the headings a place is under, as the file has them: how many there are is the level it should have.
         let mut above: Vec<u8> = Vec::new();
@@ -474,8 +519,17 @@ impl<'a> Job<'a> {
                 o.tier = Tier::Manual;
                 o.ask = Ask::Text;
                 o.before = node.and_then(|t| self.doc.child(t, "w:tr")).map(|r| self.cells(r)).unwrap_or_default();
-                o.action = "Write a title in the table's properties. It is not shown on the page.".into();
-                o.suggestion = node.and_then(|t| self.table_title(t));
+                let found = node.and_then(|t| self.table_title(t));
+                o.action = match found.as_ref().map(|f| &f.1) {
+                    Some(Title::Lines(_)) => "Make the title above the table its caption, in Word's Caption style.",
+                    Some(Title::Row(_)) => "Move the title from the table's first row to a caption above the table.",
+                    _ => "Write a caption above the table. It is shown on the page.",
+                }
+                .into();
+                if !self.typed_numbers() {
+                    o.action.push_str(" Word numbers it (Table 1, Table 2).");
+                }
+                o.suggestion = found.map(|f| f.0);
                 if o.suggestion.is_some() {
                     o.tier = Tier::Guided;
                     o.after = o.suggestion.clone();
@@ -495,12 +549,32 @@ impl<'a> Job<'a> {
                 }
             }
             "list-unmarked" => {
-                let lines: Vec<String> = self.marked(i).iter().map(|&p| self.words(p)).collect();
-                o.before = lines.iter().map(|l| short(l, 80)).collect::<Vec<_>>().join("\n");
-                o.after = Some(match marker(&lines.first().cloned().unwrap_or_default()) {
-                    Some((Marker::Count { .. }, _)) => "A numbered list with the same numbers, made by Word.".into(),
-                    _ => "A bulleted list made by Word.".into(),
-                });
+                let lines = self.marked(i);
+                let most = if lines.len() > 14 { 12 } else { 14 };
+                let mut shown: Vec<String> = lines.iter().take(most).map(|&p| short(&self.words(p), 80)).collect();
+                if lines.len() > most {
+                    shown.push(format!("... and {} more lines", lines.len() - most));
+                }
+                o.before = shown.join("\n");
+                let items: Vec<Item> = self.typed(lines).into_iter().flatten().collect();
+                let deep = items.iter().map(|i| i.level + 1).max().unwrap_or(1);
+                let counted = items.iter().any(|i| matches!(i.marker, Marker::Count { .. }));
+                let mut after = match (deep, counted) {
+                    (1, true) => "A numbered list with the same numbers, made by Word.".to_string(),
+                    (1, false) => "A bulleted list made by Word.".into(),
+                    (n, true) => format!("One list of {n} levels with the same numbers and letters, made by Word."),
+                    (n, false) => format!("One bulleted list of {n} levels, made by Word."),
+                };
+                // Nothing is renumbered, and a number that may be a mistake is told.
+                let odd: Vec<String> = items.iter().filter_map(|i| i.jump.as_ref().map(|j| format!("\"{}\" comes after \"{j}\"", i.mark))).collect();
+                if !odd.is_empty() {
+                    let more = if odd.len() > 5 { format!(", and {} more", odd.len() - 5) } else { String::new() };
+                    after.push_str(&format!(" Look at the numbers: {}{more}. They stay as they are typed.", odd[..odd.len().min(5)].join(", ")));
+                }
+                for i in items.iter().filter(|i| i.mended) {
+                    after.push_str(&format!(" \"{}\" becomes \"{}\".", i.mark, i.mark.replace(',', ".")));
+                }
+                o.after = Some(after);
                 o.action = "Take off the typed marks and make these lines a real list.".into();
             }
             "link-name" | "link-vague" | "link-address" | "link-same-words" => {
@@ -534,34 +608,63 @@ impl<'a> Job<'a> {
         }
     }
 
-    /// The title the file already gives a table: the numbered line above it ("Table 2. Costs", or "Table 2" with the title
-    /// on the next line), or a first row that is one cell across the table.
-    fn table_title(&self, table: usize) -> Option<String> {
+    /// Whether a line starts with a typed table number, and whether the number is all there is.
+    fn numbered_table(s: &str) -> Option<bool> {
+        let rest = s.strip_prefix("Table").or_else(|| s.strip_prefix("TABLE"))?.strip_prefix(' ')?.trim_start();
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').count();
+        rest.starts_with(|c: char| c.is_ascii_digit()).then(|| rest[digits..].trim_start_matches([':', '.']).trim().is_empty())
+    }
+
+    /// Whether the file numbers its tables by hand. Numbers Word makes would not go with them.
+    fn typed_numbers(&self) -> bool {
+        let t = &self.doc;
+        let counted = |p: usize| t.within(p).into_iter().any(|x| t.name(x) == "w:instrText" && t.text(x).contains("SEQ ") || t.attr(x, "w:instr").map_or(false, |i| i.contains("SEQ ")));
+        self.paragraphs.iter().any(|&p| t.here(p) && Self::numbered_table(&self.words(p)).is_some() && !counted(p))
+    }
+
+    /// The title the file already gives a table, and where: the numbered line above it ("Table 2. Costs", or "Table 2" with
+    /// the title on the next line), a centred line right above it, a first row that is one cell across the table, or a
+    /// heading right above it.
+    fn table_title(&self, table: usize) -> Option<(String, Title)> {
         let t = &self.doc;
         let fits = |s: &str| !s.is_empty() && s.chars().count() <= 200;
-        let numbered = |s: &str| {
-            let rest = s.strip_prefix("Table").or_else(|| s.strip_prefix("TABLE"))?.strip_prefix(' ')?.trim_start();
-            let digits = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').count();
-            (digits > 0 && rest.starts_with(|c: char| c.is_ascii_digit())).then(|| rest[digits..].trim_start_matches([':', '.']).trim().is_empty())
-        };
         let around: Vec<usize> = t.kids(t.parent(table)?).collect();
         let at = around.iter().position(|&x| x == table)?;
-        let mut above = around[..at].iter().rev().copied().filter(|&x| !MARKS.contains(&t.name(x)) && !(t.name(x) == "w:p" && self.words(x).is_empty()));
-        let mut line = || above.next().filter(|&x| t.name(x) == "w:p").map(|x| squash(&self.words(x))).filter(|s| fits(s));
-        if let Some(near) = line() {
-            match numbered(&near) {
-                Some(false) => return Some(near),
+        let mut above = around[..at].iter().rev().copied().filter(|&x| !MARKS.contains(&t.name(x)) && !(t.name(x) == "w:p" && self.words(x).is_empty() && self.blank(x)));
+        let mut line = || above.next().filter(|&x| t.name(x) == "w:p").map(|x| (x, squash(&self.words(x)))).filter(|s| fits(&s.1));
+        let first = line();
+        if let Some((p, near)) = &first {
+            match Self::numbered_table(near) {
+                Some(false) => return Some((near.clone(), Title::Lines(vec![*p]))),
                 Some(true) => {}
                 None => {
-                    if let Some(number) = line().filter(|n| numbered(n) == Some(true)) {
-                        return Some(format!("{}. {near}", number.trim_end_matches(['.', ':'])));
+                    if let Some((q, number)) = line().filter(|n| Self::numbered_table(&n.1) == Some(true)) {
+                        return Some((format!("{}. {near}", number.trim_end_matches(['.', ':'])), Title::Lines(vec![q, *p])));
                     }
                 }
             }
         }
+        let title = |s: &str| fits(s) && s.chars().count() <= 160 && s.split(' ').count() <= 25 && !s.ends_with(['.', ',', ';', ':']);
         let rows: Vec<Vec<usize>> = t.kids(table).filter(|&r| t.name(r) == "w:tr").map(|r| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect()).collect();
-        let first = rows.first().filter(|r| r.len() == 1 && rows.iter().any(|o| o.len() > 1))?;
-        Some(squash(&self.words(first[0]))).filter(|s| fits(s) && s.chars().count() <= 80)
+        if rows.len() > 1 && rows[0].len() == 1 && rows.iter().any(|o| o.len() > 1) {
+            let row = t.parent(rows[0][0])?;
+            let only_words = t.within(row).into_iter().all(|x| !matches!(t.name(x), "w:drawing" | "w:pict" | "w:object" | "w:tbl" | "w:ins" | "w:del" | "w:sdt" | "w:hyperlink" | "w:footnoteReference" | "w:endnoteReference" | "w:fldChar" | "w:vMerge" | "w:commentReference"));
+            let words = squash(&t.within(row).into_iter().filter(|&x| t.name(x) == "w:p").map(|p| self.words(p)).collect::<Vec<_>>().join(" "));
+            if only_words && title(&words) {
+                return Some((words, Title::Row(row)));
+            }
+        }
+        let (p, near) = first.filter(|f| title(&f.1) && f.1.split(' ').count() <= 15 && Self::numbered_table(&f.1).is_none())?;
+        if self.levels.contains_key(&p) {
+            return Some((near, Title::Near));
+        }
+        let its = self.back().get(&p).map(|&x| look(&self.file.d, &self.file.styles, x))?;
+        let earlier = self.paragraphs.iter().take_while(|&&x| x != p).any(|&x| !self.words(x).is_empty());
+        match (its.centred && earlier, its.bold) {
+            (true, _) => Some((near, Title::Lines(vec![p]))),
+            (false, true) => Some((near, Title::Near)),
+            _ => None,
+        }
     }
 
     /// Whether a table's first row can be the names of its columns: not a title across the table, not instructions or
@@ -674,13 +777,8 @@ impl<'a> Job<'a> {
                 self.doc.drop_attr(h, "w:val");
             }
             "table-caption" => {
-                let (t, table) = (text()?, node.ok_or(gone)?);
-                let pr = self.doc.child(table, "w:tblPr").unwrap_or_else(|| {
-                    let before = self.doc.kids(table).find(|&x| !MARKS.contains(&self.doc.name(x)));
-                    self.doc.insert(table, before, "<w:tblPr/>")
-                });
-                let c = self.doc.ensure(pr, "w:tblCaption", TBLPR);
-                self.doc.set_attr(c, "w:val", &squash(&t));
+                let t = squash(&text()?);
+                self.caption(node.ok_or(gone)?, &t)?;
             }
             "table-blank" => self.shrink_table(node.ok_or(gone)?)?,
             "list-unmarked" => self.make_list(&nodes)?,
@@ -765,46 +863,116 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
-    /// A line that is given a heading style keeps the size and the space it had, so that the pages stay as they were, and
-    /// its colour when the style's own is too light to read easily.
+    /// A line that is given another style keeps the look it had: its font, size, place and space, so that the pages stay as
+    /// they were. It takes the new style's colour, unless that is too light to read easily.
     fn keep_look(&mut self, p: usize, old: Option<&str>, new: &str) {
         let styles = &self.file.styles;
-        let look = |style: Option<&str>| styles.run_look(&self.file.d, style, None);
-        let space = |style: Option<&str>| {
-            let chain = styles.chain(style);
-            let of = |k: fn(&WStyle) -> Option<u32>| chain.iter().find_map(|s| k(s)).or(k(&styles.defaults)).unwrap_or(0);
-            (of(|s| s.before), of(|s| s.after))
-        };
         // Normal, for a line that names no style.
         let old = styles.paragraph(old);
-        // A style added just now is not among those read.
+        // A style added just now is not among those read. It says only what is written in `add_style`.
         let added = styles.chain(Some(new)).is_empty();
-        let (had, has) = (look(old), look(Some(new)));
+        let none = WStyle::default();
+        fn of<T>(styles: &crate::ooxml::Styles, none: &WStyle, style: Option<&str>, f: impl Fn(&WStyle) -> Option<T>) -> Option<T> {
+            styles.said(none, style, f)
+        }
+        let new = if added { old } else { Some(new) };
+        let had = styles.run_look(&self.file.d, old, None);
+        let has = styles.run_look(&self.file.d, new, None);
         // Word's own size is 10 points when the file says none.
         let size = had.size.unwrap_or(20);
         let resize = added || has.size.unwrap_or(20) != size;
         let colour = had.color.clone().unwrap_or_else(|| "auto".into());
         let light = has.color.as_ref().and_then(|c| rgb(c)).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
-        let recolour = light && has.color.as_ref() != Some(&colour);
-        let (was, is) = (space(old), space(Some(new)));
+        let recolour = light && !added && has.color.as_ref() != Some(&colour);
+        let bold = had.bold.unwrap_or(false);
+        let rebold = bold != (added || has.bold.unwrap_or(false));
+        let italic = had.italic.unwrap_or(false);
+        let reitalic = italic != has.italic.unwrap_or(false);
+        let word = || ("ascii", "Times New Roman".to_string());
+        let font = had.font.clone().unwrap_or_else(word);
+        let refont = font != has.font.clone().unwrap_or_else(word);
+        type Side = (u32, bool);
+        let sides = |style| -> (Side, Side) {
+            let n = |f: fn(&WStyle) -> Option<u32>| of(styles, &none, style, f).unwrap_or(0);
+            let auto = |f: fn(&WStyle) -> Option<bool>| of(styles, &none, style, f).unwrap_or(false);
+            ((n(|s| s.before), auto(|s| s.before_auto)), (n(|s| s.after), auto(|s| s.after_auto)))
+        };
+        let (was, is) = (sides(old), sides(new));
+        let line = |style| of(styles, &none, style, |s| s.line.clone()).unwrap_or((240, "auto".into()));
+        let lines = (line(old), line(new));
+        let align = |style| of(styles, &none, style, |s| s.align.clone());
+        let aligns = (align(old), align(new));
+        let place = |style| (of(styles, &none, style, |s| s.left).unwrap_or(0), of(styles, &none, style, |s| s.first).unwrap_or(0));
+        let places = (place(old), place(new));
 
-        let ppr = self.doc.child(p, "w:pPr");
-        let own = ppr.and_then(|pp| self.doc.child(pp, "w:spacing"));
+        let direct = |job: &Self, name: &str| job.doc.child(p, "w:pPr").and_then(|pp| job.doc.child(pp, name));
         for (side, was, is) in [("w:before", was.0, is.0), ("w:after", was.1, is.1)] {
-            let said = own.map_or(false, |s| ["", "Lines", "Autospacing"].iter().any(|k| self.doc.attr(s, &format!("{side}{k}")).is_some()));
-            if !said && (added || was != is) {
-                let s = self.paragraph_property(p, "w:spacing");
-                self.doc.set_attr(s, side, &was.to_string());
+            let own = direct(self, "w:spacing");
+            let says = |k: &str| own.map_or(false, |s| self.doc.attr(s, &format!("{side}{k}")).is_some());
+            let (said, auto) = (["", "Lines"].iter().any(|k| says(k)), says("Autospacing"));
+            if auto || (!added && was == is) {
+                continue;
             }
+            let s = if !said || is.1 { self.paragraph_property(p, "w:spacing") } else { continue };
+            if !said {
+                self.doc.set_attr(s, side, &was.0.to_string());
+            }
+            if is.1 != was.1 {
+                self.doc.set_attr(s, &format!("{side}Autospacing"), if was.1 && !said { "1" } else { "0" });
+            }
+        }
+        if lines.0 != lines.1 && !direct(self, "w:spacing").map_or(false, |s| self.doc.attr(s, "w:line").is_some()) {
+            let s = self.paragraph_property(p, "w:spacing");
+            self.doc.set_attr(s, "w:line", &lines.0 .0.to_string());
+            self.doc.set_attr(s, "w:lineRule", &lines.0 .1);
+        }
+        let start = if self.strict() { "start" } else { "left" };
+        if places.0 != places.1 {
+            let own = direct(self, "w:ind");
+            let says = |names: &[&str]| own.map_or(false, |i| names.iter().any(|n| self.doc.attr(i, n).is_some()));
+            let (left, first) = (says(&["w:left", "w:start"]), says(&["w:hanging", "w:firstLine"]));
+            if !(left && first) {
+                let i = self.paragraph_property(p, "w:ind");
+                if !left {
+                    self.doc.set_attr(i, &format!("w:{start}"), &places.0 .0.to_string());
+                }
+                if !first {
+                    self.doc.set_attr(i, if places.0 .1 < 0 { "w:hanging" } else { "w:firstLine" }, &places.0 .1.abs().to_string());
+                }
+            }
+        }
+        if aligns.0 != aligns.1 && direct(self, "w:jc").is_none() {
+            let j = self.paragraph_property(p, "w:jc");
+            self.doc.set_attr(j, "w:val", aligns.0.as_deref().unwrap_or(start));
         }
         let runs: Vec<usize> = self.doc.within(p).into_iter().filter(|&r| self.doc.name(r) == "w:r").collect();
         for r in runs {
-            let says = |n: &str| self.doc.child(r, "w:rPr").map_or(false, |pr| self.doc.child(pr, n).is_some());
-            // A style of the words' own can set either.
+            let own = self.doc.child(r, "w:rPr");
+            let says = |n: &str| own.map_or(false, |pr| self.doc.child(pr, n).is_some());
+            // A style of the words' own can set any of it.
             if says("w:rStyle") {
                 continue;
             }
-            let (resize, recolour) = (resize && !says("w:sz"), recolour && !says("w:color"));
+            let fonts = own.and_then(|pr| self.doc.child(pr, "w:rFonts"));
+            let refont = refont && !fonts.map_or(false, |f| ["w:ascii", "w:asciiTheme"].iter().any(|a| self.doc.attr(f, a).is_some()));
+            let (resize, recolour, rebold, reitalic) = (resize && !says("w:sz"), recolour && !says("w:color"), rebold && !says("w:b"), reitalic && !says("w:i"));
+            if refont {
+                let f = self.run_property(r, "w:rFonts");
+                let theme = if font.0 == "asciiTheme" { "Theme" } else { "" };
+                for a in ["ascii", "hAnsi"] {
+                    self.doc.set_attr(f, &format!("w:{a}{theme}"), &font.1);
+                }
+            }
+            for (change, on, names) in [(rebold, bold, ["w:b", "w:bCs"]), (reitalic, italic, ["w:i", "w:iCs"])] {
+                for name in names.iter().filter(|_| change) {
+                    let b = self.run_property(r, name);
+                    if on {
+                        self.doc.drop_attr(b, "w:val");
+                    } else {
+                        self.doc.set_attr(b, "w:val", "0");
+                    }
+                }
+            }
             if resize {
                 for name in ["w:sz", "w:szCs"] {
                     let s = self.run_property(r, name);
@@ -873,67 +1041,266 @@ impl<'a> Job<'a> {
             }
             return Err(format!("This file's \"Heading {level}\" style is set to another level; change the style in Word first."));
         }
-        let normal = styles.iter().find(|&&s| t.attr(s, "w:type").as_deref() == Some("paragraph") && matches!(t.attr(s, "w:default").as_deref(), Some("1" | "true"))).and_then(|&s| t.attr(s, "w:styleId"));
-        let ids: BTreeSet<String> = styles.iter().filter_map(|&s| t.attr(s, "w:styleId")).collect();
-        let mut id = format!("Heading{level}");
-        while ids.contains(&id) {
-            id.push('0');
-        }
-        let based = normal.map_or(String::new(), |n| format!("<w:basedOn w:val=\"{0}\"/><w:next w:val=\"{0}\"/>", escape(&n, true)));
         // Little space of its own, so that a file whose lines become headings keeps its pages.
         let size = [32, 28, 26, 24, 22, 22][level as usize - 1];
-        let xml = format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{wanted}\"/>{based}<w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"120\" w:after=\"0\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>", level - 1);
-        t.insert(t.root(), None, &xml);
-        Ok(id)
+        let look = format!("<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"120\" w:after=\"0\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr>", level - 1);
+        Ok(add_style(t, &format!("Heading{level}"), &wanted, 9, &look))
+    }
+
+    // ---- captions ----
+
+    fn caption_style(&mut self) -> Outcome<String> {
+        let t = self.styles()?;
+        let found = t.all("w:style").into_iter().find(|&s| t.attr(s, "w:type").as_deref() == Some("paragraph") && t.child(s, "w:name").and_then(|n| t.attr(n, "w:val")).map_or(false, |n| n.eq_ignore_ascii_case("caption")));
+        match found {
+            Some(s) => t.attr(s, "w:styleId").ok_or_else(|| "The caption style has no id.".into()),
+            None => Ok(add_style(t, "Caption", "caption", 35, "<w:pPr><w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/></w:pPr><w:rPr><w:b/><w:bCs/></w:rPr>")),
+        }
+    }
+
+    /// Gives a table a caption above it: the title the file gives it, where it stands now, or a new line.
+    fn caption(&mut self, table: usize, words: &str) -> Outcome<()> {
+        let parent = self.doc.parent(table).ok_or("The table is no longer there.")?;
+        let found = self.table_title(table);
+        let number = !self.typed_numbers();
+        let style = self.caption_style()?;
+        let (said, place) = found.map_or((String::new(), None), |f| (f.0, Some(f.1)));
+        if let Some(Title::Lines(mut lines)) = place {
+            if said != words {
+                // Other words were given: they go in the last line, and the number in the one before is in them.
+                let last = lines.pop().ok_or("The title is no longer there.")?;
+                for p in lines.drain(..) {
+                    self.doc.remove(p);
+                }
+                let mut atoms = Vec::new();
+                self.atoms(last, &mut atoms);
+                let mut words = Some(words);
+                for (a, _) in atoms {
+                    match words.filter(|_| self.doc.name(a) == "w:t") {
+                        Some(w) => {
+                            self.write_text(a, w);
+                            words = None;
+                        }
+                        None => self.doc.remove(a),
+                    }
+                }
+                lines.push(last);
+            }
+            for &p in &lines {
+                let s = self.paragraph_property(p, "w:pStyle");
+                let old = self.doc.attr(s, "w:val");
+                self.doc.set_attr(s, "w:val", &style);
+                self.keep_look(p, old.as_deref(), &style);
+                self.drop_paragraph_property(p, "w:outlineLvl");
+                self.paragraph_property(p, "w:keepNext");
+                self.levels.remove(&p);
+                // Right above the table, with the empty lines that were between them before it.
+                self.doc.move_before(p, table);
+            }
+            if number {
+                let p = lines[0];
+                let first = self.doc.kids(p).find(|&x| self.doc.name(x) == "w:r");
+                let look = first.and_then(|r| self.doc.child(r, "w:rPr")).map(|pr| self.doc.written(pr)).unwrap_or_default();
+                let before = self.doc.kids(p).find(|&x| self.doc.name(x) != "w:pPr" && !MARKS.contains(&self.doc.name(x)));
+                self.number(p, before, &look, ". ");
+            }
+            return Ok(());
+        }
+        let middle = |job: &Self, n: usize, pr: &str| job.doc.within(n).into_iter().filter(|&x| job.doc.name(x) == pr).filter_map(|x| job.doc.child(x, "w:jc")).any(|j| job.doc.attr(j, "w:val").as_deref() == Some("center"));
+        let centred = match place {
+            Some(Title::Row(row)) => {
+                let yes = middle(self, row, "w:pPr");
+                self.doc.remove(row);
+                yes
+            }
+            _ => self.doc.child(table, "w:tblPr").and_then(|pr| self.doc.child(pr, "w:jc")).map_or(false, |j| self.doc.attr(j, "w:val").as_deref() == Some("center")),
+        };
+        let jc = if centred { "<w:jc w:val=\"center\"/>" } else { "" };
+        let look = self.file.styles.run_look(&self.file.d, Some(&style), None);
+        let light = look.color.as_ref().and_then(|c| rgb(c)).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
+        let small = look.size.map_or(false, |z| (z as f64) < SMALL_POINTS * 2.0);
+        let mut own = String::new();
+        if light {
+            own.push_str("<w:color w:val=\"auto\"/>");
+        }
+        if small {
+            own.push_str(&format!("<w:sz w:val=\"{0}\"/><w:szCs w:val=\"{0}\"/>", SMALL_POINTS * 2.0));
+        }
+        let own = if own.is_empty() { own } else { format!("<w:rPr>{own}</w:rPr>") };
+        let p = self.doc.insert(parent, Some(table), &format!("<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:keepNext/>{jc}</w:pPr></w:p>", escape(&style, true)));
+        if number {
+            self.number(p, None, &own, ". ");
+        }
+        self.doc.insert(p, None, &format!("<w:r>{own}<w:t xml:space=\"preserve\">{}</w:t></w:r>", escape(words, false)));
+        Ok(())
+    }
+
+    /// Writes "Table 1", with a number that Word counts.
+    fn number(&mut self, p: usize, before: Option<usize>, look: &str, then: &str) {
+        self.doc.insert(p, before, &format!("<w:r>{look}<w:t xml:space=\"preserve\">Table </w:t></w:r>"));
+        let f = self.doc.insert(p, before, &format!("<w:fldSimple w:instr=\" SEQ Table \\* ARABIC \"><w:r>{look}<w:t>1</w:t></w:r></w:fldSimple>"));
+        self.doc.insert(p, before, &format!("<w:r>{look}<w:t xml:space=\"preserve\">{then}</w:t></w:r>"));
+        self.numbers.push(f);
+    }
+
+    /// Shows each new caption's number as Word will count it, and has Word count the ones after it again.
+    fn count_captions(&mut self) {
+        if self.numbers.is_empty() {
+            return;
+        }
+        let counts = |s: &str| s.split_whitespace().take(2).eq(["SEQ", "Table"]);
+        let (mut n, mut begin, mut moved) = (0, None, false);
+        for x in self.doc.within(0) {
+            match self.doc.name(x) {
+                "w:fldChar" if self.doc.attr(x, "w:fldCharType").as_deref() == Some("begin") => begin = Some(x),
+                "w:instrText" if counts(&self.doc.text(x)) => {
+                    n += 1;
+                    if let Some(b) = begin.filter(|_| moved) {
+                        self.doc.set_attr(b, "w:dirty", "true");
+                    }
+                }
+                "w:fldSimple" if self.doc.attr(x, "w:instr").map_or(false, |i| counts(&i)) => {
+                    n += 1;
+                    if self.numbers.contains(&x) {
+                        moved = true;
+                        if let Some(t) = self.doc.within(x).into_iter().find(|&t| self.doc.name(t) == "w:t") {
+                            self.doc.set_text(t, &n.to_string());
+                        }
+                    } else if moved {
+                        self.doc.set_attr(x, "w:dirty", "true");
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     // ---- lists ----
 
     fn make_list(&mut self, lines: &[usize]) -> Outcome<()> {
         // Everything is worked out before anything is changed.
-        let mut plan = Vec::new();
-        for &p in lines {
-            let mut atoms = Vec::new();
-            self.atoms(p, &mut atoms);
-            let text: String = atoms.iter().map(|a| a.1.as_str()).collect();
-            let (kind, mark) = marker(&text).ok_or("The lines no longer start with typed marks.")?;
-            let rest = text.trim_start();
-            let after: String = rest.chars().skip(mark.chars().count()).collect();
-            let take = text.chars().count() - after.trim_start().chars().count();
-            plan.push((p, atoms, take, kind));
+        struct Plan {
+            p: usize,
+            atoms: Vec<(usize, String)>,
+            /// How many characters come off, with the space around them.
+            take: usize,
+            /// Where the line's words start, and how far the mark stands before them.
+            left: i32,
+            hanging: i32,
+            /// It says so already.
+            keeps: bool,
+            item: Item,
         }
-        let Some((_, _, _, first)) = plan.first() else { return Err("The lines are no longer there.".into()) };
-        let num = self.new_list(&first.clone())?;
-        for (p, atoms, mut take, _) in plan {
-            for (n, text) in atoms {
-                let len = text.chars().count();
-                if take == 0 {
-                    break;
+        let back = self.back();
+        let outlines = self.typed(lines);
+        if outlines.is_empty() {
+            return Err("The lines no longer start with typed marks.".into());
+        }
+        for outline in outlines {
+            let mut plan: Vec<Plan> = Vec::new();
+            let mut room: BTreeMap<usize, i32> = BTreeMap::new();
+            for item in outline {
+                let p = lines[item.line];
+                let mut atoms = Vec::new();
+                self.atoms(p, &mut atoms);
+                let text: String = atoms.iter().map(|a| a.1.as_str()).collect();
+                let rest = text.trim_start();
+                if !matches!(item.marker, Marker::Bullet { .. }) && !rest.starts_with(&item.mark) {
+                    return Err("The lines no longer start with typed marks.".into());
                 }
-                if len <= take && self.doc.name(n) != "w:t" {
-                    self.doc.remove(n);
+                let after: String = rest.chars().skip(item.mark.chars().count()).collect();
+                let take = text.chars().count() - after.trim_start().chars().count();
+                let s = stand(&self.file.d, &self.file.styles, back[&p]);
+                let size = look(&self.file.d, &self.file.styles, back[&p]).size.unwrap_or(24);
+                let wide = width(&item.mark, size);
+                let keeps = s.hangs && !s.pushed;
+                // A line keeps the place of its mark, and of its words when a tab was typed before them.
+                let (left, hanging) = if keeps {
+                    (s.left, s.left - s.at)
+                } else if after.starts_with('\t') {
+                    let left = s.stop(s.at + wide - 250 * size as i32 / 100);
+                    (left, left - s.at)
                 } else {
-                    let left: String = text.chars().skip(take).collect();
-                    self.write_text(n, &left);
+                    let r = room.entry(item.run).or_insert(360);
+                    *r = (*r).max((wide + 89) / 90 * 90);
+                    (s.at, 0)
+                };
+                plan.push(Plan { p, atoms, take, left, hanging, keeps, item });
+            }
+            for l in plan.iter_mut().filter(|l| l.hanging == 0) {
+                l.hanging = room.get(&l.item.run).copied().unwrap_or(360);
+                l.left += l.hanging;
+            }
+
+            // Which of Word's lists each line is in. One list does for all while it counts as the typed numbers do; a number
+            // that does not follow, or another kind of number at a level, starts one more.
+            let mut lists: Vec<Vec<Option<Level>>> = Vec::new();
+            let mut open: Vec<(usize, usize)> = Vec::new();
+            let mut uses = Vec::new();
+            for l in &plan {
+                let k = l.item.level.min(open.len());
+                let level = match &l.item.marker {
+                    Marker::Bullet { sure } => Level { shape: if *sure { l.item.mark.clone() } else { "•".into() }, bullet: true, start: 1, left: l.left, hanging: l.hanging },
+                    Marker::Count { value, shape } => Level { shape: shape.clone(), bullet: false, start: *value, left: l.left, hanging: l.hanging },
+                };
+                let list = match open.get(k) {
+                    Some(o) if o.0 == l.item.run => o.1,
+                    before => {
+                        let over = k.checked_sub(1).map(|j| open[j].1);
+                        // Word has not started this level over since it was last used here.
+                        let used = before.map(|o| o.1);
+                        let fits = over.filter(|&n| used != Some(n)).filter(|&n| lists[n].get(k).map_or(true, |have| have.as_ref().map_or(true, |h| h.shape == level.shape && h.start == level.start)));
+                        fits.unwrap_or_else(|| {
+                            lists.push(over.map_or(Vec::new(), |n| lists[n][..k].to_vec()));
+                            lists.len() - 1
+                        })
+                    }
+                };
+                let levels = &mut lists[list];
+                if levels.len() <= k {
+                    levels.resize(k + 1, None);
                 }
-                take = take.saturating_sub(len);
+                levels[k].get_or_insert(level);
+                open.truncate(k);
+                open.push((l.item.run, list));
+                uses.push((list, k));
             }
-            // A line set in by hand keeps its place, with room for the mark.
-            let ind = self.doc.child(p, "w:pPr").and_then(|pp| self.doc.child(pp, "w:ind"));
-            if let Some(ind) = ind.filter(|&i| self.doc.attr(i, "w:hanging").is_none()) {
-                let side = if self.doc.attr(ind, "w:start").is_some() { "w:start" } else { "w:left" };
-                let left = self.doc.attr(ind, side).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0).max(0);
-                let first = self.doc.attr(ind, "w:firstLine").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0).max(0);
-                self.doc.drop_attr(ind, "w:firstLine");
-                self.doc.set_attr(ind, side, &(left + first + 360).to_string());
-                self.doc.set_attr(ind, "w:hanging", "360");
+            let ids = lists.iter().map(|l| self.new_list(l)).collect::<Outcome<Vec<String>>>()?;
+
+            for (l, (list, k)) in plan.into_iter().zip(uses) {
+                let mut take = l.take;
+                for (n, text) in l.atoms {
+                    let len = text.chars().count();
+                    if take == 0 {
+                        break;
+                    }
+                    if len <= take && self.doc.name(n) != "w:t" {
+                        self.doc.remove(n);
+                    } else {
+                        let left: String = text.chars().skip(take).collect();
+                        self.write_text(n, &left);
+                    }
+                    take = take.saturating_sub(len);
+                }
+                let own = self.doc.child(l.p, "w:pPr").and_then(|pp| self.doc.child(pp, "w:ind"));
+                let level = lists[list][k].as_ref();
+                let same = level.map_or(false, |v| (v.left, v.hanging) == (l.left, l.hanging));
+                if (own.is_some() && !l.keeps) || !same {
+                    let ind = self.paragraph_property(l.p, "w:ind");
+                    let side = if self.strict() || self.doc.attr(ind, "w:start").is_some() { "w:start" } else { "w:left" };
+                    for a in ["w:firstLine", "w:firstLineChars", "w:hangingChars", "w:leftChars", "w:startChars"] {
+                        self.doc.drop_attr(ind, a);
+                    }
+                    self.doc.set_attr(ind, side, &l.left.to_string());
+                    self.doc.set_attr(ind, "w:hanging", &l.hanging.to_string());
+                }
+                let pr = self.paragraph_property(l.p, "w:numPr");
+                let order = ["w:ilvl", "w:numId"];
+                let i = self.doc.ensure(pr, "w:ilvl", &order);
+                self.doc.set_attr(i, "w:val", &k.to_string());
+                let id = self.doc.ensure(pr, "w:numId", &order);
+                self.doc.set_attr(id, "w:val", &ids[list]);
             }
-            let pr = self.paragraph_property(p, "w:numPr");
-            let order = ["w:ilvl", "w:numId"];
-            let l = self.doc.ensure(pr, "w:ilvl", &order);
-            self.doc.set_attr(l, "w:val", "0");
-            let id = self.doc.ensure(pr, "w:numId", &order);
-            self.doc.set_attr(id, "w:val", &num);
         }
         Ok(())
     }
@@ -969,7 +1336,7 @@ impl<'a> Job<'a> {
     }
 
     /// Adds a list to the numbering part, and gives its number.
-    fn new_list(&mut self, first: &Marker) -> Outcome<String> {
+    fn new_list(&mut self, levels: &[Option<Level>]) -> Outcome<String> {
         let rels = format!("{}/_rels/{}.rels", self.folder, self.file.main.rsplit('/').next().unwrap_or("document.xml"));
         let path = match rel_target(&self.zip, &rels, &self.folder, "/numbering") {
             Some(p) => p,
@@ -985,15 +1352,19 @@ impl<'a> Job<'a> {
         let root = t.root();
         let next = |t: &Tree, name: &str, attr: &str| t.all(name).into_iter().filter_map(|n| t.attr(n, attr)?.parse::<u32>().ok()).max().map_or(1, |m| m + 1);
         let (kind, num) = (next(t, "w:abstractNum", "w:abstractNumId"), next(t, "w:num", "w:numId"));
-        let (start, format, shown) = match first {
-            Marker::Bullet { .. } => (1, "bullet", "•".to_string()),
-            Marker::Count { value, shape } => {
-                let format = if shape.contains('1') { "decimal" } else if shape.contains('a') { "lowerLetter" } else { "upperLetter" };
-                (*value, format, shape.replace(['1', 'a', 'A'], "%1"))
-            }
-        };
+        let mut xml = String::new();
+        for (i, l) in levels.iter().enumerate() {
+            let Some(l) = l else { continue };
+            let kinds = [('1', "decimal"), ('a', "lowerLetter"), ('A', "upperLetter"), ('i', "lowerRoman"), ('I', "upperRoman")];
+            let (format, shown) = match kinds.iter().find(|k| !l.bullet && l.shape.contains(k.0)) {
+                Some((c, format)) => (*format, l.shape.replace(*c, &format!("%{}", i + 1))),
+                None => ("bullet", l.shape.clone()),
+            };
+            xml.push_str(&format!("<w:lvl w:ilvl=\"{i}\"><w:start w:val=\"{}\"/><w:numFmt w:val=\"{format}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"{}\"/></w:pPr></w:lvl>", l.start, escape(&shown, true), l.left, l.hanging));
+        }
+        let kind_of = if levels.len() > 1 { "multilevel" } else { "singleLevel" };
         let before = t.kids(root).find(|&x| matches!(t.name(x), "w:num" | "w:numIdMacAtCleanup"));
-        t.insert(root, before, &format!("<w:abstractNum w:abstractNumId=\"{kind}\"><w:multiLevelType w:val=\"singleLevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"{start}\"/><w:numFmt w:val=\"{format}\"/><w:lvlText w:val=\"{shown}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"));
+        t.insert(root, before, &format!("<w:abstractNum w:abstractNumId=\"{kind}\"><w:multiLevelType w:val=\"{kind_of}\"/>{xml}</w:abstractNum>"));
         let before = t.child(root, "w:numIdMacAtCleanup");
         t.insert(root, before, &format!("<w:num w:numId=\"{num}\"><w:abstractNumId w:val=\"{kind}\"/></w:num>"));
         Ok(num.to_string())
@@ -1059,7 +1430,7 @@ impl<'a> Job<'a> {
 
     fn enlarge(&mut self, paragraphs: &[usize], points: f64) {
         let size = (points * 2.0).round() as u32;
-        let back: BTreeMap<usize, usize> = self.same.iter().map(|(a, b)| (*b, *a)).collect();
+        let back = self.back();
         let mut small = Vec::new();
         let d: &Dom = &self.file.d;
         for p in paragraphs.iter().filter_map(|p| back.get(p)) {
@@ -1179,8 +1550,31 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
+    /// How much of the page an empty paragraph takes up, in twentieths of a point.
+    fn height(&self, node: usize) -> u32 {
+        let (d, styles) = (&self.file.d, &self.file.styles);
+        let ppr = d.element_children(node).find(|&x| d.local(x) == Some("ppr"));
+        let style = styles.paragraph(style_id(d, ppr, "pstyle"));
+        let mut own = WStyle::default();
+        if let Some(pp) = ppr {
+            para_props(d, pp, &mut own);
+        }
+        let size = styles.run_look(d, style, ppr.and_then(|pp| d.element_children(pp).find(|&x| d.local(x) == Some("rpr")))).size.unwrap_or(20);
+        // Most fonts' lines are a little higher than their letters' size.
+        let one = size * 23 / 2;
+        let line = match styles.said(&own, style, |s| s.line.clone()) {
+            Some((n, rule)) if rule == "exact" => n,
+            Some((n, rule)) if rule == "atLeast" => n.max(one),
+            Some((n, _)) => one * n / 240,
+            None => one,
+        };
+        let space = |k: fn(&WStyle) -> Option<u32>, auto: fn(&WStyle) -> Option<bool>| if styles.said(&own, style, auto).unwrap_or(false) { 0 } else { styles.said(&own, style, k).unwrap_or(0) };
+        line + space(|s| s.before, |s| s.before_auto) + space(|s| s.after, |s| s.after_auto)
+    }
+
     fn spacing(&mut self, empty: &[usize]) -> Outcome<String> {
         let set: BTreeSet<usize> = empty.iter().copied().collect();
+        let back = self.back();
         let mut taken = 0;
         let mut i = 0;
         // Runs of empty paragraphs, one at a time.
@@ -1196,20 +1590,37 @@ impl<'a> Job<'a> {
             let run: Vec<usize> = around[from..].iter().copied().take_while(|x| set.contains(x)).collect();
             let before = from.checked_sub(1).map(|k| around[k]).filter(|&x| self.doc.name(x) == "w:p");
             let after = around.get(from + run.len()).copied().filter(|&x| self.doc.name(x) == "w:p");
-            let gone = run.iter().filter(|&&q| self.take_out(q).is_ok()).count();
-            taken += gone;
-            if gone == 0 {
+            let mut space = 0;
+            for &q in &run {
+                if self.take_out(q).is_ok() {
+                    taken += 1;
+                    space += back.get(&q).map_or(276, |&x| self.height(x));
+                }
+            }
+            if space == 0 {
                 continue;
             }
-            // A line of text is about 12 points; Word allows 1,584 at most.
-            let space = (gone as u32 * 240).min(31_680);
             let place = before.map(|q| (q, "w:after")).or(after.map(|q| (q, "w:before")));
             if let Some((q, side)) = place {
                 let s = self.paragraph_property(q, "w:spacing");
-                let old = self.doc.attr(s, side).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-                self.doc.set_attr(s, side, &old.max(space).to_string());
+                let style = self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:pStyle")).and_then(|x| self.doc.attr(x, "w:val"));
+                let styles = &self.file.styles;
+                let (style, none) = (styles.paragraph(style.as_deref()), WStyle::default());
+                let auto = styles.said(&none, style, |x| if side == "w:after" { x.after_auto } else { x.before_auto }).unwrap_or(false);
+                let close = styles.said(&none, style, |x| x.close).unwrap_or(false) || self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:contextualSpacing")).is_some();
+                let own = self.doc.attr(s, side).and_then(|v| v.parse::<u32>().ok());
+                // The space the paragraph had, and that of the empty ones. Word allows 1,584 points at most.
+                let old = own.or_else(|| styles.said(&none, style, |x| if side == "w:after" { x.after } else { x.before }).filter(|_| !auto)).unwrap_or(0);
+                self.doc.set_attr(s, side, &(old + space).min(31_680).to_string());
                 self.doc.drop_attr(s, &format!("{side}Lines"));
                 self.doc.drop_attr(s, &format!("{side}Autospacing"));
+                if auto {
+                    self.doc.set_attr(s, &format!("{side}Autospacing"), "0");
+                }
+                if close {
+                    let c = self.paragraph_property(q, "w:contextualSpacing");
+                    self.doc.set_attr(c, "w:val", "0");
+                }
             }
         }
         if taken == 0 {
@@ -1367,4 +1778,18 @@ fn readable(fg: Rgb, bg: Rgb, min: f64) -> Rgb {
     let end: Rgb = if ratio([0, 0, 0], bg) >= ratio([255, 255, 255], bg) { [0, 0, 0] } else { [255, 255, 255] };
     let mix = |k: u32| -> Rgb { std::array::from_fn(|i| ((fg[i] as u32 * (100 - k) + end[i] as u32 * k + 50) / 100) as u8) };
     (0..=100).map(mix).find(|&c| ratio(c, bg) >= min).unwrap_or(end)
+}
+
+/// Adds a paragraph style on top of the file's Normal, and gives its id.
+fn add_style(t: &mut Tree, id: &str, name: &str, priority: u32, look: &str) -> String {
+    let styles = t.all("w:style");
+    let normal = styles.iter().find(|&&s| t.attr(s, "w:type").as_deref() == Some("paragraph") && matches!(t.attr(s, "w:default").as_deref(), Some("1" | "true"))).and_then(|&s| t.attr(s, "w:styleId"));
+    let ids: BTreeSet<String> = styles.iter().filter_map(|&s| t.attr(s, "w:styleId")).collect();
+    let mut id = id.to_string();
+    while ids.contains(&id) {
+        id.push('0');
+    }
+    let based = normal.map_or(String::new(), |n| format!("<w:basedOn w:val=\"{0}\"/><w:next w:val=\"{0}\"/>", escape(&n, true)));
+    t.insert(t.root(), None, &format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/>{based}<w:uiPriority w:val=\"{priority}\"/><w:qFormat/>{look}</w:style>"));
+    id
 }

@@ -20,7 +20,7 @@ pub(crate) fn marker(text: &str) -> Option<(Marker, String)> {
     let first = t.chars().next()?;
     let rest = &t[first.len_utf8()..];
     let spaced = |r: &str| r.starts_with(char::is_whitespace) && !r.trim().is_empty();
-    if "•·▪▫◦‣⁃●○■□➢➤✓✔\u{F0B7}\u{F0A7}\u{F076}\u{F0D8}\u{F0FC}".contains(first) && !rest.trim().is_empty() {
+    if "•·▪▫◦‣⁃●○■□►▶▸◆◇❖➢➤✓✔\u{F0B7}\u{F0A7}\u{F076}\u{F0D8}\u{F0FC}".contains(first) && !rest.trim().is_empty() {
         return Some((Marker::Bullet { sure: true }, if ('\u{F000}'..='\u{F0FF}').contains(&first) { "•".into() } else { first.to_string() }));
     }
     if (matches!(first, '-' | '–' | '*') && spaced(rest)) || (first == 'o' && rest.starts_with('\t') && spaced(rest)) {
