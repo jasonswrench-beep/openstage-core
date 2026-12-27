@@ -220,9 +220,13 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
     }
     let usual = sizes.iter().max_by_key(|(_, n)| **n).map(|(z, _)| *z);
     let mut named = false;
-    let looks: Vec<bool> = with_words
+    // Lines that are headings but for their length, by their place here: a number, and how they are set.
+    let mut long: Vec<(usize, u32, Look)> = Vec::new();
+    let mut numbers: Vec<(u32, Look)> = Vec::new();
+    let mut looks: Vec<bool> = with_words
         .iter()
-        .map(|b| {
+        .enumerate()
+        .map(|(at, b)| {
             let Block::Para(n) = b else {
                 named = false;
                 return false;
@@ -237,9 +241,24 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
             if !p.heading {
                 c.check("heading-unmarked");
             }
-            looks_like_heading(p, usual) && !typed.contains(n)
+            let is = looks_like_heading(p, usual, 12, 100) && !typed.contains(n);
+            if let Some(number) = typed_number(&p.text) {
+                let look = Look { centred: p.centred, size: p.size, bold: p.bold };
+                if is {
+                    numbers.push((number, look));
+                } else if looks_like_heading(p, usual, 40, 250) && !typed.contains(n) {
+                    long.push((at, number, look));
+                }
+            }
+            is
         })
         .collect();
+    // A long numbered line belongs with the ones before and after it: "4." is a heading when "3." or "5." is.
+    while let Some(k) = long.iter().position(|(_, n, l)| numbers.iter().any(|(m, o)| o == l && m.abs_diff(*n) == 1)) {
+        let (at, number, look) = long.remove(k);
+        looks[at] = true;
+        numbers.push((number, look));
+    }
     let mut i = 0;
     while i < looks.len() {
         let mut end = i;
@@ -321,13 +340,21 @@ pub(crate) fn look(d: &Dom, styles: &Styles, node: usize) -> Look {
     Look { centred: p.centred, size: p.size, bold: p.bold }
 }
 
-fn looks_like_heading(p: &Para, usual: Option<u32>) -> bool {
+/// The number a line begins with, as in "4. Which of these?" or "4) Which of these?".
+fn typed_number(text: &str) -> Option<u32> {
+    let (first, rest) = text.trim_start().split_once(char::is_whitespace)?;
+    let digits = first.strip_suffix(['.', ')'])?;
+    (digits.len() <= 2 && !rest.trim().is_empty()).then(|| digits.parse().ok())?
+}
+
+/// Whether a line of up to so many words and characters is set as a heading is.
+fn looks_like_heading(p: &Para, usual: Option<u32>, words: usize, chars: usize) -> bool {
     let t = squash(&p.text);
     let named = |s: &str| p.style.contains(s);
     if p.heading || p.listed || named("caption") || named("toc ") || named("subtitle") || named("quote") || named("list") {
         return false;
     }
-    if t.chars().count() > 100 || t.split(' ').count() > 12 || !t.chars().any(char::is_alphabetic) || t.ends_with(['.', ',', ';']) || t.contains("__") {
+    if t.chars().count() > chars || t.split(' ').count() > words || !t.chars().any(char::is_alphabetic) || t.ends_with(['.', ',', ';']) || t.contains("__") {
         return false;
     }
     let large = matches!((p.size, usual), (Some(z), Some(u)) if z >= u + 4);

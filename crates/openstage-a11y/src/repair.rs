@@ -182,6 +182,7 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
     });
     for (i, c) in todo {
         let result = match i {
+            Some(i) if offers[i].tier == Tier::ByHand => Err("This has to be put right by hand.".to_string()),
             Some(i) => {
                 let answer = c.answer.clone().or_else(|| offers[i].suggestion.clone()).map(|a| a.trim().to_string());
                 job.make(i, answer, c.decorative).map(|action| (offers[i].rule.clone(), action.unwrap_or_else(|| offers[i].action.clone())))
@@ -463,6 +464,11 @@ impl<'a> Job<'a> {
                 o.before = first.map(|r| self.cells(r)).unwrap_or_default();
                 o.after = Some(format!("Header row: {}", o.before));
                 o.action = "Mark the table's first row as its header row.".into();
+                if !node.map_or(false, |t| self.names_columns(t)) {
+                    o.tier = Tier::ByHand;
+                    o.after = None;
+                    o.action = "The first row does not look like the names of the columns. If the names are in another row, move it to the top or split the table, and mark it as the header row in Word.".into();
+                }
             }
             "table-caption" => {
                 o.tier = Tier::Manual;
@@ -473,6 +479,11 @@ impl<'a> Job<'a> {
             "table-blank" => {
                 o.before = get("blank");
                 o.action = "Take out the table's empty rows and columns.".into();
+                let filled = node.map_or(0, |t| self.doc.kids(t).filter(|&r| self.doc.name(r) == "w:tr" && !self.blank(r)).count());
+                if filled < 2 {
+                    o.tier = Tier::ByHand;
+                    o.action = "The empty rows look like a form's, for people to write in. If they are not, take them out in Word.".into();
+                }
             }
             "list-unmarked" => {
                 let lines: Vec<String> = self.marked(i).iter().map(|&p| self.words(p)).collect();
@@ -512,6 +523,17 @@ impl<'a> Job<'a> {
             }
             _ => o.tier = Tier::ByHand,
         }
+    }
+
+    /// Whether a table's first row can be the names of its columns: not a title across the table, not instructions or
+    /// other long text, and not mostly empty.
+    fn names_columns(&self, table: usize) -> bool {
+        let t = &self.doc;
+        let cells = |r: usize| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect::<Vec<_>>();
+        let Some(first) = t.child(table, "w:tr").map(cells) else { return false };
+        let words: Vec<String> = first.iter().map(|&c| self.words(c)).collect();
+        let empty = words.iter().filter(|w| w.trim().is_empty()).count();
+        first.len() > 1 && empty * 2 <= first.len() && words.iter().all(|w| w.chars().count() <= 80)
     }
 
     fn cells(&self, row: usize) -> String {
@@ -696,10 +718,32 @@ impl<'a> Job<'a> {
     fn make_heading(&mut self, p: usize, level: u8) -> Outcome<()> {
         let id = self.heading_style(level)?;
         let s = self.paragraph_property(p, "w:pStyle");
+        let old = self.doc.attr(s, "w:val");
         self.doc.set_attr(s, "w:val", &id);
+        self.keep_colour(p, old.as_deref(), &id);
         self.drop_paragraph_property(p, "w:outlineLvl");
         self.levels.insert(p, level);
         Ok(())
+    }
+
+    /// A file's own heading style can have a colour that is too light to read easily. A line that is given the style keeps
+    /// the colour it had, so that the repair does not make a new issue.
+    fn keep_colour(&mut self, p: usize, old: Option<&str>, new: &str) {
+        let styles = &self.file.styles;
+        let colour = |style: Option<&str>| styles.run_look(&self.file.d, style, None).color;
+        let light = colour(Some(new)).and_then(|c| rgb(&format!("#{c}"))).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
+        let had = colour(styles.paragraph(old)).unwrap_or_else(|| "auto".into());
+        if !light || colour(Some(new)).as_ref() == Some(&had) {
+            return;
+        }
+        let runs: Vec<usize> = self.doc.within(p).into_iter().filter(|&r| self.doc.name(r) == "w:r").collect();
+        for r in runs {
+            let own = self.doc.child(r, "w:rPr").map_or(false, |pr| ["w:color", "w:rStyle"].iter().any(|n| self.doc.child(pr, n).is_some()));
+            if !own {
+                let c = self.run_property(r, "w:color");
+                self.doc.set_attr(c, "w:val", &had);
+            }
+        }
     }
 
     fn not_a_heading(&mut self, p: usize) {
@@ -764,8 +808,9 @@ impl<'a> Job<'a> {
             id.push('0');
         }
         let based = normal.map_or(String::new(), |n| format!("<w:basedOn w:val=\"{0}\"/><w:next w:val=\"{0}\"/>", escape(&n, true)));
+        // Little space of its own, so that a file whose lines become headings keeps its pages.
         let size = [32, 28, 26, 24, 22, 22][level as usize - 1];
-        let xml = format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{wanted}\"/>{based}<w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"240\" w:after=\"60\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>", level - 1);
+        let xml = format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{wanted}\"/>{based}<w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"120\" w:after=\"0\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr></w:style>", level - 1);
         t.insert(t.root(), None, &xml);
         Ok(id)
     }

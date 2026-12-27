@@ -344,3 +344,54 @@ fn files_a_repair_would_break_are_refused() {
     assert!(offers("a.docx", &signed, &Default::default()).unwrap_err().to_string().contains("digital signature"));
     assert!(offers("a.pptx", b"PK", &Default::default()).is_err());
 }
+
+#[test]
+fn a_long_numbered_line_goes_with_the_others_of_its_kind() {
+    let words = p("", "Some words under it.");
+    let long = "Which of the following most nearly matches your own ideas about how people learn in a group?";
+    let body: String = [
+        "1. Why are you here?".to_string(), format!("2. {long}"), format!("3. {long}"), "4. Who decides?".into(), format!("9. {long}"), long.into(),
+    ].iter().map(|t| bold(false, t) + &words).collect();
+    let found = levels(&made(&body, &[]));
+    let begin: Vec<&str> = found.iter().map(|(t, _)| t.split(' ').next().unwrap()).collect();
+    assert_eq!(begin, ["1.", "2.", "3.", "4."], "not a long line by itself, numbered or not");
+    // The same number set another way does not make one.
+    let body = [bold(true, "1. Why are you here?"), words.clone(), bold(false, &format!("2. {long}")), words].concat();
+    assert_eq!(levels(&made(&body, &[])).len(), 1);
+}
+
+#[test]
+fn a_first_row_that_does_not_name_the_columns_is_left_to_a_person() {
+    let row = |cells: &[&str]| format!("<w:tr>{}</w:tr>", cells.iter().map(|c| format!("<w:tc>{}</w:tc>", p("", c))).collect::<String>());
+    let table = |rows: &[String]| format!("<w:tbl><w:tblPr/><w:tblGrid/>{}</w:tbl>{}", rows.concat(), p("", "Text."));
+    let tier = |rule: &str, rows: &[String]| offers("a.docx", &made(&table(rows), &[]), &Default::default()).unwrap().offers.into_iter().find(|o| o.rule == rule).unwrap().tier;
+    let data = row(&["Quiz", "10", "May 1"]);
+    let long = "Read each of the statements below and mark how far you agree with it, from one to five, in the space beside it.";
+    assert_eq!(tier("table-headers", &[row(&["Work", "Points", "Due"]), data.clone()]), Tier::Guided);
+    assert_eq!(tier("table-headers", &[row(&["", "Points", "Due"]), data.clone()]), Tier::Guided, "the corner may be empty");
+    for first in [&["Grades"][..], &[long, "1", "2"], &["", "", "Due"]] {
+        assert_eq!(tier("table-headers", &[row(first), data.clone()]), Tier::ByHand, "{first:?}");
+    }
+    let blank = row(&["", "", ""]);
+    assert_eq!(tier("table-blank", &[row(&["Work", "Points", "Due"]), blank.clone()]), Tier::ByHand, "a form to write in");
+    assert_eq!(tier("table-blank", &[row(&["Work", "Points", "Due"]), blank, data]), Tier::Guided);
+
+    // Accepting one all the same changes nothing.
+    let bytes = made(&table(&[row(&["Grades"]), row(&["Quiz", "10"])]), &[]);
+    let id = offers("a.docx", &bytes, &Default::default()).unwrap().offers.into_iter().find(|o| o.rule == "table-headers").unwrap().id;
+    let r = fix(&bytes, &[Choice::accept(&id)], false);
+    assert!(r.done.is_empty() && r.skipped.len() == 1);
+}
+
+#[test]
+fn a_light_heading_style_does_not_make_a_new_contrast_issue() {
+    let styles = |colour: &str| format!("<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:color w:val=\"{colour}\"/></w:rPr></w:style></w:styles>");
+    let give = |colour: &str| {
+        let bytes = made(&p("", "Office hours"), &[("word/styles.xml", &styles(colour))]);
+        fix(&bytes, &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "1")], false)
+    };
+    let r = give("4F81BD");
+    assert!(text(&r.bytes, DOC).contains("<w:r><w:rPr><w:color w:val=\"auto\"/></w:rPr><w:t>Office hours"), "{}", text(&r.bytes, DOC));
+    assert!(!rules(&r.after).contains(&"contrast-text"));
+    assert!(!text(&give("1F3864").bytes, DOC).contains("w:color"), "a dark style keeps its colour");
+}

@@ -102,7 +102,7 @@ pub(crate) struct WStyle {
     pub(crate) name: String,
     based_on: Option<String>,
     outline: Option<u8>,
-    color: Option<String>,
+    pub(crate) color: Option<String>,
     /// In half-points.
     pub(crate) size: Option<u32>,
     pub(crate) bold: Option<bool>,
@@ -451,6 +451,9 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
         if crate::slides::title(&d).is_none() {
             c.found(Finding::new("slide-title", Status::Fail, None, Where { file: Some(path.clone()), slide: Some(n), ..Where::default() }, &[("slide", n.to_string())]));
         }
+        // Pictures and shapes with nothing said about them, by the outermost group they are in: a drawing made of many
+        // shapes is one picture to describe, not one for each shape.
+        let mut grouped: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for pic in d.find_all("p:pic") {
             let Some(pr) = d.find_in(pic, "p:cnvpr") else { continue };
             if d.has_ancestor(pic, "mc:fallback") {
@@ -463,7 +466,10 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
             }
             // A group's own description covers what is in it.
             if !crate::slides::passed_over(&d, pic) {
-                pictures |= picture_alt(&d, pr, path, Some(n), c);
+                match crate::slides::group_of(&d, pic, pr) {
+                    Some(g) => grouped.entry(g).or_default().push(pr),
+                    None => pictures |= picture_alt(&d, pr, path, Some(n), c),
+                }
             }
         }
         // Shapes with no words, and lines: a shape with words is read by its words.
@@ -474,8 +480,14 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                 continue;
             }
             if let Some(pr) = d.find_in(sp, "p:cnvpr") {
-                pictures |= picture_alt(&d, pr, path, Some(n), c);
+                match crate::slides::group_of(&d, sp, pr) {
+                    Some(g) => grouped.entry(g).or_default().push(pr),
+                    None => pictures |= picture_alt(&d, pr, path, Some(n), c),
+                }
             }
+        }
+        for (group, inside) in grouped {
+            pictures |= picture_alt(&d, if inside.len() > 1 { group } else { inside[0] }, path, Some(n), c);
         }
         for gf in d.find_all("p:graphicframe") {
             let uri = d.find_in(gf, "a:graphicdata").and_then(|g| d.attr(g, "uri")).unwrap_or("");

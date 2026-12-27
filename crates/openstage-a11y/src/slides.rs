@@ -269,6 +269,15 @@ pub(crate) fn passed_over(d: &Dom, n: usize) -> bool {
     d.has_ancestor(n, "mc:fallback") || d.ancestors(n).filter(|&a| d.is(a, "p:grpsp")).any(|g| child(d, g, "nvgrpsppr").and_then(|x| child(d, x, "cnvpr")).map_or(false, |p| described(d, p)))
 }
 
+/// The properties of the outermost group a picture or shape is in, when nothing is said about the thing itself.
+pub(crate) fn group_of(d: &Dom, n: usize, pr: usize) -> Option<usize> {
+    if described(d, pr) || !d.attr(pr, "title").unwrap_or("").trim().is_empty() {
+        return None;
+    }
+    let group = d.ancestors(n).filter(|&a| d.is(a, "p:grpsp")).last()?;
+    child(d, group, "nvgrpsppr").and_then(|x| child(d, x, "cnvpr"))
+}
+
 fn described(d: &Dom, pr: usize) -> bool {
     !d.attr(pr, "descr").unwrap_or("").trim().is_empty() || d.descendants(pr).into_iter().any(|e| d.local(e) == Some("decorative") && matches!(d.attr(e, "val"), Some("1" | "true")))
 }
