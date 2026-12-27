@@ -106,3 +106,18 @@ fn the_picture_itself_from_a_word_file() {
     let want = [("image/png", "first"), ("image/jpeg", "second"), ("", "")];
     assert_eq!(shown, want.map(|(a, b)| (a.to_string(), b.to_string())));
 }
+
+#[test]
+fn a_drawing_made_of_many_shapes_is_one_picture() {
+    let base = read("pptx-problems", "problems.pptx");
+    let path = "ppt/slides/slide1.xml";
+    let xml = String::from_utf8(Zip::open(&base).unwrap().read(path).unwrap()).unwrap();
+    let shape = |id: u32, more: &str| format!("<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Oval {id}\"{more}/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>");
+    let group = |id: u32, inside: &str| format!("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"Group {id}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{inside}</p:grpSp>");
+    let drawing = group(900, &[shape(901, ""), group(902, &(shape(903, "") + &shape(904, ""))), shape(905, " descr=\"The sun\"")].concat());
+    let changed = xml.replace("</p:spTree>", &[drawing, group(910, &shape(911, "")), shape(920, ""), "</p:spTree>".into()].concat());
+    let bytes = Zip::open(&base).unwrap().with_changed(&BTreeMap::from([(path.to_string(), changed.into_bytes())])).unwrap();
+    let report = check_bytes("a.pptx", &bytes, &Default::default()).unwrap();
+    let ids: Vec<&str> = report.findings.iter().filter(|f| f.rule == "alt-missing").filter_map(|f| f.at.id.as_deref()).filter(|i| i.starts_with('9')).collect();
+    assert_eq!(ids, ["920", "900", "911"]);
+}
