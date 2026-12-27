@@ -14,7 +14,7 @@
 use crate::contrast::{hex, parse_css_color, ratio, Rgb};
 use crate::dom::{squash, Dom};
 use crate::html::{lang_tag_ok, placeholder_alt, placeholder_title};
-use crate::ooxml::{heading_of, read_docx, rel_target, style_id, WordFile};
+use crate::ooxml::{heading_of, read_docx, rel_target, style_id, WStyle, WordFile};
 use crate::paths::dir;
 use crate::report::{Collector, Finding, Input, Report};
 use crate::text::{marker, other_language, short, tag_for, Marker, SMALL_POINTS};
@@ -475,10 +475,19 @@ impl<'a> Job<'a> {
                 o.ask = Ask::Text;
                 o.before = node.and_then(|t| self.doc.child(t, "w:tr")).map(|r| self.cells(r)).unwrap_or_default();
                 o.action = "Write a title in the table's properties. It is not shown on the page.".into();
+                o.suggestion = node.and_then(|t| self.table_title(t));
+                if o.suggestion.is_some() {
+                    o.tier = Tier::Guided;
+                    o.after = o.suggestion.clone();
+                }
             }
             "table-blank" => {
                 o.before = get("blank");
                 o.action = "Take out the table's empty rows and columns.".into();
+                if let Some(Err(why)) = node.map(|t| self.empty_parts(t)) {
+                    o.tier = Tier::ByHand;
+                    o.action = why;
+                }
                 let filled = node.map_or(0, |t| self.doc.kids(t).filter(|&r| self.doc.name(r) == "w:tr" && !self.blank(r)).count());
                 if filled < 2 {
                     o.tier = Tier::ByHand;
@@ -523,6 +532,36 @@ impl<'a> Job<'a> {
             }
             _ => o.tier = Tier::ByHand,
         }
+    }
+
+    /// The title the file already gives a table: the numbered line above it ("Table 2. Costs", or "Table 2" with the title
+    /// on the next line), or a first row that is one cell across the table.
+    fn table_title(&self, table: usize) -> Option<String> {
+        let t = &self.doc;
+        let fits = |s: &str| !s.is_empty() && s.chars().count() <= 200;
+        let numbered = |s: &str| {
+            let rest = s.strip_prefix("Table").or_else(|| s.strip_prefix("TABLE"))?.strip_prefix(' ')?.trim_start();
+            let digits = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').count();
+            (digits > 0 && rest.starts_with(|c: char| c.is_ascii_digit())).then(|| rest[digits..].trim_start_matches([':', '.']).trim().is_empty())
+        };
+        let around: Vec<usize> = t.kids(t.parent(table)?).collect();
+        let at = around.iter().position(|&x| x == table)?;
+        let mut above = around[..at].iter().rev().copied().filter(|&x| !MARKS.contains(&t.name(x)) && !(t.name(x) == "w:p" && self.words(x).is_empty()));
+        let mut line = || above.next().filter(|&x| t.name(x) == "w:p").map(|x| squash(&self.words(x))).filter(|s| fits(s));
+        if let Some(near) = line() {
+            match numbered(&near) {
+                Some(false) => return Some(near),
+                Some(true) => {}
+                None => {
+                    if let Some(number) = line().filter(|n| numbered(n) == Some(true)) {
+                        return Some(format!("{}. {near}", number.trim_end_matches(['.', ':'])));
+                    }
+                }
+            }
+        }
+        let rows: Vec<Vec<usize>> = t.kids(table).filter(|&r| t.name(r) == "w:tr").map(|r| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect()).collect();
+        let first = rows.first().filter(|r| r.len() == 1 && rows.iter().any(|o| o.len() > 1))?;
+        Some(squash(&self.words(first[0]))).filter(|s| fits(s) && s.chars().count() <= 80)
     }
 
     /// Whether a table's first row can be the names of its columns: not a title across the table, not instructions or
@@ -720,28 +759,61 @@ impl<'a> Job<'a> {
         let s = self.paragraph_property(p, "w:pStyle");
         let old = self.doc.attr(s, "w:val");
         self.doc.set_attr(s, "w:val", &id);
-        self.keep_colour(p, old.as_deref(), &id);
+        self.keep_look(p, old.as_deref(), &id);
         self.drop_paragraph_property(p, "w:outlineLvl");
         self.levels.insert(p, level);
         Ok(())
     }
 
-    /// A file's own heading style can have a colour that is too light to read easily. A line that is given the style keeps
-    /// the colour it had, so that the repair does not make a new issue.
-    fn keep_colour(&mut self, p: usize, old: Option<&str>, new: &str) {
+    /// A line that is given a heading style keeps the size and the space it had, so that the pages stay as they were, and
+    /// its colour when the style's own is too light to read easily.
+    fn keep_look(&mut self, p: usize, old: Option<&str>, new: &str) {
         let styles = &self.file.styles;
-        let colour = |style: Option<&str>| styles.run_look(&self.file.d, style, None).color;
-        let light = colour(Some(new)).and_then(|c| rgb(&format!("#{c}"))).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
-        let had = colour(styles.paragraph(old)).unwrap_or_else(|| "auto".into());
-        if !light || colour(Some(new)).as_ref() == Some(&had) {
-            return;
+        let look = |style: Option<&str>| styles.run_look(&self.file.d, style, None);
+        let space = |style: Option<&str>| {
+            let chain = styles.chain(style);
+            let of = |k: fn(&WStyle) -> Option<u32>| chain.iter().find_map(|s| k(s)).or(k(&styles.defaults)).unwrap_or(0);
+            (of(|s| s.before), of(|s| s.after))
+        };
+        // Normal, for a line that names no style.
+        let old = styles.paragraph(old);
+        // A style added just now is not among those read.
+        let added = styles.chain(Some(new)).is_empty();
+        let (had, has) = (look(old), look(Some(new)));
+        // Word's own size is 10 points when the file says none.
+        let size = had.size.unwrap_or(20);
+        let resize = added || has.size.unwrap_or(20) != size;
+        let colour = had.color.clone().unwrap_or_else(|| "auto".into());
+        let light = has.color.as_ref().and_then(|c| rgb(c)).map_or(false, |c| ratio(c, [255, 255, 255]) < 4.5);
+        let recolour = light && has.color.as_ref() != Some(&colour);
+        let (was, is) = (space(old), space(Some(new)));
+
+        let ppr = self.doc.child(p, "w:pPr");
+        let own = ppr.and_then(|pp| self.doc.child(pp, "w:spacing"));
+        for (side, was, is) in [("w:before", was.0, is.0), ("w:after", was.1, is.1)] {
+            let said = own.map_or(false, |s| ["", "Lines", "Autospacing"].iter().any(|k| self.doc.attr(s, &format!("{side}{k}")).is_some()));
+            if !said && (added || was != is) {
+                let s = self.paragraph_property(p, "w:spacing");
+                self.doc.set_attr(s, side, &was.to_string());
+            }
         }
         let runs: Vec<usize> = self.doc.within(p).into_iter().filter(|&r| self.doc.name(r) == "w:r").collect();
         for r in runs {
-            let own = self.doc.child(r, "w:rPr").map_or(false, |pr| ["w:color", "w:rStyle"].iter().any(|n| self.doc.child(pr, n).is_some()));
-            if !own {
+            let says = |n: &str| self.doc.child(r, "w:rPr").map_or(false, |pr| self.doc.child(pr, n).is_some());
+            // A style of the words' own can set either.
+            if says("w:rStyle") {
+                continue;
+            }
+            let (resize, recolour) = (resize && !says("w:sz"), recolour && !says("w:color"));
+            if resize {
+                for name in ["w:sz", "w:szCs"] {
+                    let s = self.run_property(r, name);
+                    self.doc.set_attr(s, "w:val", &size.to_string());
+                }
+            }
+            if recolour {
                 let c = self.run_property(r, "w:color");
-                self.doc.set_attr(c, "w:val", &had);
+                self.doc.set_attr(c, "w:val", &colour);
             }
         }
     }
@@ -1012,7 +1084,8 @@ impl<'a> Job<'a> {
 
     // ---- tables ----
 
-    fn shrink_table(&mut self, table: usize) -> Outcome<()> {
+    /// The empty rows, and the empty columns' cells, that can be taken out of a table.
+    fn empty_parts(&self, table: usize) -> Outcome<Vec<usize>> {
         let t = &self.doc;
         let rows: Vec<usize> = t.kids(table).filter(|&r| t.name(r) == "w:tr").collect();
         let cells = |r: usize| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect::<Vec<_>>();
@@ -1041,7 +1114,11 @@ impl<'a> Job<'a> {
         if out.is_empty() {
             return Err("Some of its cells are merged or hold a bookmark; take the empty ones out in Word.".into());
         }
-        out.into_iter().for_each(|n| self.doc.remove(n));
+        Ok(out)
+    }
+
+    fn shrink_table(&mut self, table: usize) -> Outcome<()> {
+        self.empty_parts(table)?.into_iter().for_each(|n| self.doc.remove(n));
         Ok(())
     }
 
@@ -1212,7 +1289,7 @@ impl<'a> Job<'a> {
         }
         let name = format!("/{path}");
         if !t.all("Override").into_iter().any(|o| t.attr(o, "PartName").map_or(false, |p| p.eq_ignore_ascii_case(&name))) {
-            t.insert(t.root(), None, &format!("<Override PartName=\"{name}\" ContentType=\"{kind}\"/>"));
+            t.insert(t.root(), None, &format!("<Override PartName=\"{}\" ContentType=\"{kind}\"/>", escape(&name, true)));
         }
         let t = self.part_to_change(rels)?;
         if t.name(t.root()) != "Relationships" {

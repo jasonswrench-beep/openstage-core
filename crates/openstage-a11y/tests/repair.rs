@@ -70,7 +70,7 @@ fn difference(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
 fn may_touch(rule: &str) -> &'static [&'static str] {
     match rule {
         "page-title" | "page-lang" => &[],
-        "heading-unmarked" | "heading-start" | "heading-order" | "heading-deep" => &["w:pPr", "w:pStyle", "w:outlineLvl"],
+        "heading-unmarked" | "heading-start" | "heading-order" | "heading-deep" => &["w:pPr", "w:pStyle", "w:outlineLvl", "w:spacing", "w:rPr", "w:sz", "w:szCs", "w:color"],
         "heading-empty" => &["w:p", "w:pPr", "w:pStyle", "w:r"],
         "alt-missing" | "alt-weak" => &["wp:docPr", "v:shape"],
         "contrast-text" => &["w:rPr", "w:color"],
@@ -274,7 +274,11 @@ fn answers_that_would_not_help_are_refused_with_a_reason() {
 fn any_line_can_be_made_a_heading() {
     let bytes = made(&[p("", "Not bold, but a heading"), p("", "Text.")].concat(), &[]);
     let r = fix(&bytes, &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "4")], false);
-    assert!(text(&r.bytes, DOC).contains("<w:pPr><w:pStyle w:val=\"Heading4\"/></w:pPr><w:r><w:t>Not bold"));
+    let doc = text(&r.bytes, DOC);
+    let line = &doc[..doc.find("Not bold").unwrap()];
+    assert!(line.contains("<w:pStyle w:val=\"Heading4\"/>"));
+    // It keeps the size and the space it had.
+    assert!(line.contains("<w:spacing w:before=\"0\" w:after=\"") && line.contains("<w:sz w:val=\""), "{line}");
     // The file had no style for level 4.
     assert!(text(&r.bytes, "word/styles.xml").contains("<w:name w:val=\"heading 4\"/>"));
 }
@@ -348,15 +352,15 @@ fn files_a_repair_would_break_are_refused() {
 #[test]
 fn a_long_numbered_line_goes_with_the_others_of_its_kind() {
     let words = p("", "Some words under it.");
-    let long = "Which of the following most nearly matches your own ideas about how people learn in a group?";
+    let long = "Which two of the readings from the first month would you give to a friend who missed them, and why?";
     let body: String = [
-        "1. Why are you here?".to_string(), format!("2. {long}"), format!("3. {long}"), "4. Who decides?".into(), format!("9. {long}"), long.into(),
+        "1. What is a tide?".to_string(), format!("2. {long}"), format!("3. {long}"), "4. What is a moon?".into(), format!("9. {long}"), long.into(),
     ].iter().map(|t| bold(false, t) + &words).collect();
     let found = levels(&made(&body, &[]));
     let begin: Vec<&str> = found.iter().map(|(t, _)| t.split(' ').next().unwrap()).collect();
     assert_eq!(begin, ["1.", "2.", "3.", "4."], "not a long line by itself, numbered or not");
     // The same number set another way does not make one.
-    let body = [bold(true, "1. Why are you here?"), words.clone(), bold(false, &format!("2. {long}")), words].concat();
+    let body = [bold(true, "1. What is a tide?"), words.clone(), bold(false, &format!("2. {long}")), words].concat();
     assert_eq!(levels(&made(&body, &[])).len(), 1);
 }
 
@@ -394,4 +398,36 @@ fn a_light_heading_style_does_not_make_a_new_contrast_issue() {
     assert!(text(&r.bytes, DOC).contains("<w:r><w:rPr><w:color w:val=\"auto\"/></w:rPr><w:t>Office hours"), "{}", text(&r.bytes, DOC));
     assert!(!rules(&r.after).contains(&"contrast-text"));
     assert!(!text(&give("1F3864").bytes, DOC).contains("w:color"), "a dark style keeps its colour");
+}
+
+#[test]
+fn a_new_heading_keeps_the_size_and_space_its_line_had() {
+    let styles = |more: &str| format!("<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"160\"/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr>{more}<w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:sz w:val=\"32\"/></w:rPr></w:style></w:styles>");
+    let give = |more: &str, ppr: &str| {
+        let bytes = made(&p(ppr, "Office hours"), &[("word/styles.xml", &styles(more))]);
+        text(&fix(&bytes, &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "1")], false).bytes, DOC)
+    };
+    let doc = give("<w:spacing w:before=\"240\" w:after=\"60\"/>", "");
+    assert!(doc.contains("<w:pStyle w:val=\"Heading1\"/><w:spacing w:before=\"0\" w:after=\"160\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr><w:t>Office hours"), "{doc}");
+    // What the line says itself stands, and nothing is written that the style says too.
+    let doc = give("<w:spacing w:before=\"240\"/>", "<w:spacing w:before=\"80\"/>");
+    assert!(doc.contains("<w:spacing w:before=\"80\"/></w:pPr>"), "{doc}");
+}
+
+#[test]
+fn a_table_gets_the_title_the_file_gives_it() {
+    let row = |cells: &[&str]| format!("<w:tr>{}</w:tr>", cells.iter().map(|c| format!("<w:tc>{}</w:tc>", p("", c))).collect::<String>());
+    let title = |above: &[&str], first: &[&str]| {
+        let body = above.iter().map(|t| p("", t)).chain(["<w:tbl><w:tblPr/><w:tblGrid/>".into(), row(first), row(&["Quiz", "10"]), "</w:tbl>".into(), p("", "Text.")]).collect::<String>();
+        let o = offers("a.docx", &made(&body, &[]), &Default::default()).unwrap().offers.into_iter().find(|o| o.rule == "table-caption").unwrap();
+        assert_eq!(o.tier == Tier::Guided, o.suggestion.is_some());
+        o.suggestion
+    };
+    let names = ["Work", "Points"];
+    assert_eq!(title(&["Table 2. What counts"], &names).as_deref(), Some("Table 2. What counts"));
+    assert_eq!(title(&["Table 2", "What counts", ""], &names).as_deref(), Some("Table 2. What counts"));
+    assert_eq!(title(&["Text."], &["What counts"]).as_deref(), Some("What counts"));
+    for above in [&["The work is below."][..], &["Table 2"], &["Table manners"], &[]] {
+        assert_eq!(title(above, &names), None, "{above:?}");
+    }
 }
