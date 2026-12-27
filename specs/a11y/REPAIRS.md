@@ -34,9 +34,9 @@ It refuses a file with a digital signature, which any change would break, and a 
 | `heading-empty` | guided | Takes the empty heading out; when it holds something else, makes it ordinary text. |
 | `alt-missing`, `alt-weak` | manual | Writes the description, or marks the picture as decorative. A placeholder such as "image" is refused. |
 | `contrast-text` | guided | Changes the colour everywhere this pair is used, to the nearest darker or lighter shade that passes. An answer that does not pass is refused. |
-| `table-headers` | guided | Marks the first row as a header row. |
+| `table-headers` | guided, or by-hand when the first row is one cell across the table, has a cell of more than 80 characters, or is more than half empty | Marks the first row as a header row. |
 | `table-caption` | manual | Writes a title in the table's properties. |
-| `table-blank` | guided | Takes out empty rows, and empty columns when nothing in the table is merged. |
+| `table-blank` | guided, or by-hand when only one row has anything in it, as in a form to be filled in | Takes out empty rows, and empty columns when nothing in the table is merged. |
 | `list-unmarked` | guided | Takes the typed marks off and makes a real list with the same numbers or letters. Hyphens and asterisks become bullets. |
 | `link-name`, `link-vague`, `link-address`, `link-same-words` | manual | Changes the link's words, not where it goes. |
 | `object-floating` | guided | Puts the object in line with the text, or marks it as decorative. |

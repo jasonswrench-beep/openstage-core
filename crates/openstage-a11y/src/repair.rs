@@ -182,6 +182,7 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
     });
     for (i, c) in todo {
         let result = match i {
+            Some(i) if offers[i].tier == Tier::ByHand => Err("This has to be put right by hand.".to_string()),
             Some(i) => {
                 let answer = c.answer.clone().or_else(|| offers[i].suggestion.clone()).map(|a| a.trim().to_string());
                 job.make(i, answer, c.decorative).map(|action| (offers[i].rule.clone(), action.unwrap_or_else(|| offers[i].action.clone())))
@@ -463,6 +464,11 @@ impl<'a> Job<'a> {
                 o.before = first.map(|r| self.cells(r)).unwrap_or_default();
                 o.after = Some(format!("Header row: {}", o.before));
                 o.action = "Mark the table's first row as its header row.".into();
+                if !node.map_or(false, |t| self.names_columns(t)) {
+                    o.tier = Tier::ByHand;
+                    o.after = None;
+                    o.action = "The first row does not look like the names of the columns. If the names are in another row, move it to the top or split the table, and mark it as the header row in Word.".into();
+                }
             }
             "table-caption" => {
                 o.tier = Tier::Manual;
@@ -473,6 +479,11 @@ impl<'a> Job<'a> {
             "table-blank" => {
                 o.before = get("blank");
                 o.action = "Take out the table's empty rows and columns.".into();
+                let filled = node.map_or(0, |t| self.doc.kids(t).filter(|&r| self.doc.name(r) == "w:tr" && !self.blank(r)).count());
+                if filled < 2 {
+                    o.tier = Tier::ByHand;
+                    o.action = "The empty rows look like a form's, for people to write in. If they are not, take them out in Word.".into();
+                }
             }
             "list-unmarked" => {
                 let lines: Vec<String> = self.marked(i).iter().map(|&p| self.words(p)).collect();
@@ -512,6 +523,17 @@ impl<'a> Job<'a> {
             }
             _ => o.tier = Tier::ByHand,
         }
+    }
+
+    /// Whether a table's first row can be the names of its columns: not a title across the table, not instructions or
+    /// other long text, and not mostly empty.
+    fn names_columns(&self, table: usize) -> bool {
+        let t = &self.doc;
+        let cells = |r: usize| t.kids(r).filter(|&c| t.name(c) == "w:tc").collect::<Vec<_>>();
+        let Some(first) = t.child(table, "w:tr").map(cells) else { return false };
+        let words: Vec<String> = first.iter().map(|&c| self.words(c)).collect();
+        let empty = words.iter().filter(|w| w.trim().is_empty()).count();
+        first.len() > 1 && empty * 2 <= first.len() && words.iter().all(|w| w.chars().count() <= 80)
     }
 
     fn cells(&self, row: usize) -> String {
