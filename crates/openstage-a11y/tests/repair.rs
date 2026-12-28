@@ -535,3 +535,32 @@ fn a_table_gets_a_caption_people_can_see() {
     let r = accept(&made(&body, &[]), "table-caption").1;
     assert!(plain(&text(&r.bytes, DOC)).contains("Grading\nTable 1. Grading\nKind"));
 }
+
+#[test]
+fn a_page_break_before_a_typed_number_or_a_title_stays() {
+    let brk = |words: &str| p("", words).replace("<w:t>", "<w:br w:type=\"page\"/><w:t>");
+    let table = "<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Day</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Room</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Monday</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let body = [p("", "I. One"), brk("II. Two"), p("", "III. Three").replace("<w:t>", "<w:br/><w:t>"), p("", "Some words."), brk("Table 1. Rooms"), table.into(), p("", "End.")].concat();
+    let doc = text(&accept(&made(&body, &[]), "list-unmarked").1.bytes, DOC);
+    assert!(doc.contains("<w:pageBreakBefore/><w:numPr>") && doc.contains("<w:t>Two</w:t>") && doc.matches("w:type=\"page\"").count() == 1, "{doc}");
+    // An empty line before a mark leaves its space.
+    assert!(doc.contains("w:before=\""), "{doc}");
+    let doc = text(&accept(&made(&body, &[]), "table-caption").1.bytes, DOC);
+    assert!(doc.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/><w:pageBreakBefore/>") && doc.matches("w:type=\"page\"").count() == 1, "{doc}");
+}
+
+#[test]
+fn a_table_keeps_its_top_line_when_its_title_row_goes() {
+    let cell = |line: &str, words: &str| format!("<w:tc><w:tcPr><w:tcW w:w=\"10\" w:type=\"dxa\"/><w:tcBorders>{line}</w:tcBorders></w:tcPr>{}</w:tc>", p("", words));
+    let table = |line: &str| {
+        let none = "<w:top w:val=\"nil\"/><w:bottom w:val=\"single\"/>";
+        format!("<w:tbl><w:tblPr/><w:tblGrid/><w:tr>{}</w:tr><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>", cell(line, "Rooms this term"), cell(none, "Day"), cell(none, "Room"), cell("", "Monday"), cell("", "12"))
+    };
+    let after = |line: &str| text(&accept(&made(&[p("", "First."), table(line), p("", "End.")].concat(), &[]), "table-caption").1.bytes, DOC);
+    // The table's own line shows again.
+    let doc = after("<w:bottom w:val=\"nil\"/>");
+    assert_eq!((doc.matches("w:val=\"nil\"").count(), doc.matches("<w:tcBorders><w:bottom w:val=\"single\"/></w:tcBorders>").count()), (0, 2), "{doc}");
+    // A line of the title row's own moves down.
+    let doc = after("<w:top w:val=\"double\"/><w:bottom w:val=\"nil\"/>");
+    assert_eq!(doc.matches("<w:tcBorders><w:top w:val=\"double\"/><w:bottom w:val=\"single\"/></w:tcBorders>").count(), 2, "{doc}");
+}

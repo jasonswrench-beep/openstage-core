@@ -211,6 +211,8 @@ const RPR: &[&str] = &[
     "w:color", "w:spacing", "w:w", "w:kern", "w:position", "w:sz", "w:szCs", "w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang", "w:eastAsianLayout",
     "w:specVanish", "w:oMath",
 ];
+/// In a cell's properties.
+const TCPR: &[&str] = &["w:tcBorders", "w:shd", "w:noWrap", "w:tcMar", "w:textDirection", "w:tcFitText", "w:vAlign", "w:hideMark", "w:headers", "w:cellIns", "w:cellDel", "w:cellMerge", "w:tcPrChange"];
 /// In a row's properties only the marks of tracked changes have a place: the end.
 const TRPR: &[&str] = &["w:tblHeader", "w:ins", "w:del", "w:trPrChange"];
 /// The ends of bookmarks, comments and permissions, which can stand between paragraphs too.
@@ -1081,6 +1083,7 @@ impl<'a> Job<'a> {
             if let Some(next) = self.under_title(row) {
                 self.mark_header(next);
             }
+            self.move_top_border(row);
             // The title's own line is moved out, so that it looks as it did in the table. Light words on a dark cell would not
             // be seen on the page.
             let lines: Vec<usize> = self.doc.within(row).into_iter().filter(|&x| self.doc.name(x) == "w:p" && !self.words(x).trim().is_empty()).collect();
@@ -1118,6 +1121,7 @@ impl<'a> Job<'a> {
                 lines.push(last);
             }
             for &p in &lines {
+                self.start_on_new_page(p);
                 let s = self.paragraph_property(p, "w:pStyle");
                 let old = self.doc.attr(s, "w:val");
                 self.doc.set_attr(s, "w:val", &style);
@@ -1164,6 +1168,31 @@ impl<'a> Job<'a> {
         }
         self.doc.insert(p, None, &format!("<w:r>{own}<w:t xml:space=\"preserve\">{}</w:t></w:r>", escape(words, false)));
         Ok(())
+    }
+
+    /// Gives the row under a title row the line above it that the title row had, before the title row goes. The two often have
+    /// none between them, and the table would be left open at the top.
+    fn move_top_border(&mut self, title: usize) {
+        let Some(next) = self.doc.parent(title).and_then(|t| self.doc.kids(t).skip_while(|&r| r != title).skip(1).find(|&r| self.doc.name(r) == "w:tr")) else { return };
+        let top = |job: &Self, cell: usize| job.doc.child(cell, "w:tcPr").and_then(|pr| job.doc.child(pr, "w:tcBorders")).and_then(|b| job.doc.child(b, "w:top"));
+        let cells = |job: &Self, row: usize| job.doc.kids(row).filter(|&c| job.doc.name(c) == "w:tc").collect::<Vec<_>>();
+        let drawn = |job: &Self, b: &usize| !matches!(job.doc.attr(*b, "w:val").as_deref(), None | Some("nil" | "none"));
+        let line = cells(self, title).first().and_then(|&c| top(self, c)).filter(|b| drawn(self, b)).map(|b| self.doc.written(b));
+        for cell in cells(self, next) {
+            let old = top(self, cell);
+            if let Some(old) = old.filter(|b| line.is_some() || !drawn(self, b)) {
+                self.doc.remove(old);
+            }
+            if let Some(line) = &line {
+                let pr = self.doc.child(cell, "w:tcPr").unwrap_or_else(|| {
+                    let first = self.doc.kids(cell).next();
+                    self.doc.insert(cell, first, "<w:tcPr/>")
+                });
+                let borders = self.doc.ensure(pr, "w:tcBorders", TCPR);
+                let first = self.doc.kids(borders).next();
+                self.doc.insert(borders, first, line);
+            }
+        }
     }
 
     /// Writes "Table 1", with a number that Word counts.
@@ -1299,6 +1328,13 @@ impl<'a> Job<'a> {
             let ids = lists.iter().map(|l| self.new_list(l)).collect::<Outcome<Vec<String>>>()?;
 
             for (l, (list, k)) in plan.into_iter().zip(uses) {
+                self.start_on_new_page(l.p);
+                // Lines left empty before the mark keep their space.
+                let empty = l.atoms.iter().scan(0, |at, a| (*at < l.take).then(|| (*at += a.1.chars().count(), a.1.as_str()).1)).take_while(|t| t.trim().is_empty()).filter(|t| *t == "\n").count();
+                if empty > 0 {
+                    let size = look(&self.file.d, &self.file.styles, back[&l.p]).size.unwrap_or(24);
+                    self.add_space(l.p, "w:before", empty as u32 * size as u32 * 23 / 2);
+                }
                 let mut take = l.take;
                 for (n, text) in l.atoms {
                     let len = text.chars().count();
@@ -1336,12 +1372,34 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
+    /// Whether this ends a page or a column. No repair of the words takes one out.
+    fn breaks_page(&self, n: usize) -> bool {
+        self.doc.name(n) == "w:br" && matches!(self.doc.attr(n, "w:type").as_deref(), Some("page" | "column"))
+    }
+
+    /// Has a paragraph that starts with a page break start a new page by itself instead. Whatever Word puts before its words,
+    /// such as a number, would stay behind on the page before.
+    fn start_on_new_page(&mut self, p: usize) {
+        for x in self.doc.within(p) {
+            match self.doc.name(x) {
+                "w:t" if !self.doc.text(x).trim().is_empty() => return,
+                "w:drawing" | "w:pict" | "w:object" => return,
+                "w:br" if self.doc.attr(x, "w:type").as_deref() == Some("page") => {
+                    self.doc.remove(x);
+                    self.paragraph_property(p, "w:pageBreakBefore");
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The pieces of text of a paragraph's own runs, with what each reads as.
     fn atoms(&self, n: usize, out: &mut Vec<(usize, String)>) {
         for x in self.doc.kids(n) {
             match self.doc.name(x) {
                 "w:r" => {
-                    for a in self.doc.kids(x) {
+                    for a in self.doc.kids(x).filter(|&a| !self.breaks_page(a)) {
                         let text = match self.doc.name(a) {
                             "w:t" => self.doc.text(a),
                             "w:tab" => "\t".into(),
@@ -1603,6 +1661,29 @@ impl<'a> Job<'a> {
         line + space(|s| s.before, |s| s.before_auto) + space(|s| s.after, |s| s.after_auto)
     }
 
+    /// Gives a paragraph more space above (`w:before`) or below (`w:after`) than it has.
+    fn add_space(&mut self, q: usize, side: &str, space: u32) {
+        let s = self.paragraph_property(q, "w:spacing");
+        let style = self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:pStyle")).and_then(|x| self.doc.attr(x, "w:val"));
+        let styles = &self.file.styles;
+        let (style, none) = (styles.paragraph(style.as_deref()), WStyle::default());
+        let auto = styles.said(&none, style, |x| if side == "w:after" { x.after_auto } else { x.before_auto }).unwrap_or(false);
+        let close = styles.said(&none, style, |x| x.close).unwrap_or(false) || self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:contextualSpacing")).is_some();
+        let own = self.doc.attr(s, side).and_then(|v| v.parse::<u32>().ok());
+        // The space the paragraph had, and that of the empty ones. Word allows 1,584 points at most.
+        let old = own.or_else(|| styles.said(&none, style, |x| if side == "w:after" { x.after } else { x.before }).filter(|_| !auto)).unwrap_or(0);
+        self.doc.set_attr(s, side, &(old + space).min(31_680).to_string());
+        self.doc.drop_attr(s, &format!("{side}Lines"));
+        self.doc.drop_attr(s, &format!("{side}Autospacing"));
+        if auto {
+            self.doc.set_attr(s, &format!("{side}Autospacing"), "0");
+        }
+        if close {
+            let c = self.paragraph_property(q, "w:contextualSpacing");
+            self.doc.set_attr(c, "w:val", "0");
+        }
+    }
+
     fn spacing(&mut self, empty: &[usize]) -> Outcome<String> {
         let set: BTreeSet<usize> = empty.iter().copied().collect();
         let back = self.back();
@@ -1633,25 +1714,7 @@ impl<'a> Job<'a> {
             }
             let place = before.map(|q| (q, "w:after")).or(after.map(|q| (q, "w:before")));
             if let Some((q, side)) = place {
-                let s = self.paragraph_property(q, "w:spacing");
-                let style = self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:pStyle")).and_then(|x| self.doc.attr(x, "w:val"));
-                let styles = &self.file.styles;
-                let (style, none) = (styles.paragraph(style.as_deref()), WStyle::default());
-                let auto = styles.said(&none, style, |x| if side == "w:after" { x.after_auto } else { x.before_auto }).unwrap_or(false);
-                let close = styles.said(&none, style, |x| x.close).unwrap_or(false) || self.doc.child(q, "w:pPr").and_then(|pp| self.doc.child(pp, "w:contextualSpacing")).is_some();
-                let own = self.doc.attr(s, side).and_then(|v| v.parse::<u32>().ok());
-                // The space the paragraph had, and that of the empty ones. Word allows 1,584 points at most.
-                let old = own.or_else(|| styles.said(&none, style, |x| if side == "w:after" { x.after } else { x.before }).filter(|_| !auto)).unwrap_or(0);
-                self.doc.set_attr(s, side, &(old + space).min(31_680).to_string());
-                self.doc.drop_attr(s, &format!("{side}Lines"));
-                self.doc.drop_attr(s, &format!("{side}Autospacing"));
-                if auto {
-                    self.doc.set_attr(s, &format!("{side}Autospacing"), "0");
-                }
-                if close {
-                    let c = self.paragraph_property(q, "w:contextualSpacing");
-                    self.doc.set_attr(c, "w:val", "0");
-                }
+                self.add_space(q, side, space);
             }
         }
         if taken == 0 {
