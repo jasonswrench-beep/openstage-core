@@ -185,6 +185,18 @@ fn a_line_that_is_not_a_title_is_not_taken_for_one() {
 }
 
 #[test]
+fn a_shape_on_a_layout_with_a_filled_title_box_needs_a_fill_of_its_own() {
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let ns = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
+    let filled = format!("<p:sldLayout {ns}><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sldLayout>", title_box(2, "<a:p/>").replace("<p:spPr/>", "<p:spPr><a:noFill/></p:spPr>"));
+    let style = "</p:spPr><p:style><a:lnRef idx=\"0\"/><a:fillRef idx=\"1\"/><a:effectRef idx=\"0\"/><a:fontRef idx=\"minor\"/></p:style>";
+    let line = |own: &str| text_box(5, [5, 4, 60, 8], &p("Group roles", 3200)).replace("</p:spPr>", &format!("{own}{style}"));
+    let suggests = |own: &str| the(&all(&made(&line(own), &[(layout, filled.clone())])), "slide-title").suggestion.clone();
+    assert_eq!(suggests("<a:noFill/>").as_deref(), Some("Group roles"));
+    assert_eq!(suggests(""), None, "it would lose the fill its style gives it");
+}
+
+#[test]
 fn an_empty_title_box_is_used_where_it_stands_or_moved_out_of_sight() {
     let empty = title_box(4, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
     let below = text_box(8, [10, 60, 60, 8], &p("Words far below.", 2000));

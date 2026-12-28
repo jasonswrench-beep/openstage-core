@@ -232,10 +232,18 @@ impl<'a> Deck<'a> {
         texts.iter().copied().find(fits)
     }
 
-    /// Whether a box with a shape style would stay as it is on a layout whose title box is filled or has an outline.
+    /// Whether a box with a shape style would stay as it is on a layout whose title box says how it is filled or outlined:
+    /// it does when the box says the same things for itself.
     fn can_look_alike(&self, page: &Page, sp: usize) -> bool {
-        let styled = child(&page.d, sp, "style").is_some();
-        !styled || self.title_places(page).iter().all(|(t, s)| t.child(*s, "p:spPr").map_or(true, |pr| !t.kids(pr).any(|x| FILLS.contains(&t.name(x)) || matches!(t.name(x), "a:ln" | "a:effectLst"))))
+        let d = &page.d;
+        if child(d, sp, "style").is_none() {
+            return true;
+        }
+        let own = |names: &[&str]| child(d, sp, "sppr").map_or(false, |pr| names.iter().any(|n| child(d, pr, &n[2..].to_lowercase()).is_some()));
+        self.title_places(page).iter().all(|(t, s)| {
+            let says = |names: &[&str]| t.child(*s, "p:spPr").map_or(false, |pr| t.kids(pr).any(|x| names.contains(&t.name(x))));
+            [FILLS, &["a:ln"], &["a:effectLst"]].into_iter().all(|names| !says(names) || own(names))
+        })
     }
 
     /// The title boxes of a slide's layout and its master, nearest first.
