@@ -20,6 +20,7 @@ pub mod dom;
 mod epub;
 pub mod html;
 mod ooxml;
+mod outline;
 pub mod paths;
 pub mod repair;
 pub mod report;

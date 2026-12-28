@@ -150,9 +150,14 @@ impl Tree {
     }
 
     pub(crate) fn write(&self) -> String {
+        self.written(0)
+    }
+
+    /// An element as it is written, with all that is in it.
+    pub(crate) fn written(&self, n: usize) -> String {
         let mut out = String::new();
         // What is still to write, last first: a node, or the end of one.
-        let mut todo = vec![(0, false)];
+        let mut todo = vec![(n, false)];
         while let Some((n, end)) = todo.pop() {
             match &self.nodes[n].kind {
                 Kind::Element { close, .. } if end => out.push_str(close),

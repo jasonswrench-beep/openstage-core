@@ -4,6 +4,7 @@
 
 use crate::dom::{squash, Dom};
 use crate::ooxml::{para_props, style_id, xml, Styles, WStyle};
+use crate::outline::{outlines, Item, Line};
 use crate::text::{follows, marker, other_language, short, Marker, SMALL_POINTS};
 use crate::report::{Collector, Finding, Status, Where};
 use crate::zip::Zip;
@@ -141,7 +142,70 @@ fn para(d: &Dom, styles: &Styles, node: usize, number: usize) -> Para {
     }
 }
 
+/// Where a paragraph's first word stands, in twentieths of a point from the margin, counting tabs and spaces typed before
+/// it; and where its lines start.
+pub(crate) struct Stand {
+    pub(crate) at: i32,
+    pub(crate) left: i32,
+    pub(crate) hangs: bool,
+    /// Tabs or spaces stand before the first word.
+    pub(crate) pushed: bool,
+    stops: Vec<i32>,
+    tab: i32,
+}
+
+impl Stand {
+    /// The next place a tab goes to.
+    pub(crate) fn stop(&self, from: i32) -> i32 {
+        let own = self.stops.iter().copied().chain((self.hangs).then_some(self.left)).filter(|&s| s > from).min();
+        own.unwrap_or((from.div_euclid(self.tab) + 1) * self.tab)
+    }
+}
+
+pub(crate) fn stand(d: &Dom, styles: &Styles, node: usize) -> Stand {
+    let ppr = d.element_children(node).find(|&x| d.local(x) == Some("ppr"));
+    let style = styles.paragraph(style_id(d, ppr, "pstyle"));
+    let mut own = WStyle::default();
+    let mut stops = Vec::new();
+    if let Some(pp) = ppr {
+        para_props(d, pp, &mut own);
+        for t in d.element_children(pp).filter(|&x| d.local(x) == Some("tabs")).flat_map(|t| d.element_children(t).collect::<Vec<_>>()) {
+            if d.attr_local(t, "val") != Some("clear") {
+                stops.extend(d.attr_local(t, "pos").and_then(|v| v.parse::<i32>().ok()));
+            }
+        }
+    }
+    let left = styles.said(&own, style, |s| s.left).unwrap_or(0);
+    let first = styles.said(&own, style, |s| s.first).unwrap_or(0);
+    let mut s = Stand { at: left + first, left, hangs: first < 0, pushed: false, stops, tab: styles.tab };
+    let mut rs = Vec::new();
+    runs(d, node, &mut rs);
+    for r in rs {
+        for ch in run_text(d, r).chars() {
+            if !ch.is_whitespace() {
+                return s;
+            }
+            s.pushed = true;
+            // A space is a quarter of the size of the letters, 12 points or near it.
+            s.at = if ch == '\t' { s.stop(s.at) } else { s.at + 60 };
+        }
+    }
+    s
+}
+
+/// A line as an outline sees it.
+pub(crate) fn typed_line(d: &Dom, styles: &Styles, node: usize) -> Line {
+    let mut rs = Vec::new();
+    runs(d, node, &mut rs);
+    Line::Text { text: rs.into_iter().map(|r| run_text(d, r)).collect(), at: stand(d, styles, node).at }
+}
+
 impl Para {
+    /// Whether a mark at its start can be a typed one.
+    fn can_be_typed(&self) -> bool {
+        !self.heading && !self.listed && !self.style.starts_with("toc ") && self.style != "table of figures"
+    }
+
     fn words(&self) -> bool {
         !self.text.trim().is_empty()
     }
@@ -159,45 +223,21 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         blocks(d, b, &mut body);
     }
 
-    // Lists typed by hand, in the body, in each cell and in each text box.
+    // Lines whose typed marks follow each other with nothing between them: a list, not headings.
     let mut typed: BTreeSet<usize> = BTreeSet::new();
-    let mut containers = vec![body.clone()];
-    for x in d.find_all("w:tc").into_iter().chain(d.find_all("w:txbxcontent")).filter(|&x| !in_fallback(d, x)) {
-        let mut b = Vec::new();
-        blocks(d, x, &mut b);
-        containers.push(b);
-    }
-    for list in &containers {
-        let mut group: Vec<(&Para, Marker, String)> = Vec::new();
-        let mut groups = Vec::new();
-        for b in list {
-            let p = match b {
-                Block::Para(n) => paras.get(n),
-                Block::Table(_) => None,
-            };
-            // An empty line between two items does not end the list.
-            if p.map_or(false, |p| !p.words()) {
-                continue;
-            }
-            if p.is_some() {
-                c.check("list-unmarked");
-            }
-            let next = p.filter(|p| !p.heading && !p.listed && !p.style.starts_with("toc ") && p.style != "table of figures").and_then(|p| marker(&p.text).map(|(m, s)| (p, m, s)));
-            match next {
-                Some(n) if group.last().map_or(true, |g| follows(&g.1, &n.1)) => group.push(n),
-                other => {
-                    groups.push(std::mem::take(&mut group));
-                    group.extend(other);
-                }
+    let mut last: Option<(usize, Marker)> = None;
+    for b in &body {
+        let p = if let Block::Para(n) = b { paras.get(n) } else { None };
+        if p.map_or(false, |p| !p.words()) {
+            continue;
+        }
+        let next = p.filter(|p| p.can_be_typed()).and_then(|p| Some((p.node, marker(&p.text)?.0)));
+        if let (Some(a), Some(b)) = (&last, &next) {
+            if follows(&a.1, &b.1) {
+                typed.extend([a.0, b.0]);
             }
         }
-        groups.push(group);
-        for g in groups.into_iter().filter(|g| g.len() > 1) {
-            typed.extend(g.iter().map(|x| x.0.node));
-            let status = if matches!(g[0].1, Marker::Bullet { sure: false }) { Status::NeedsReview } else { Status::Fail };
-            c.found(Finding::new("list-unmarked", status, None, place(g[0].0), &[("items", g.len().to_string()), ("marker", g[0].2.clone())]));
-            g.iter().for_each(|x| c.mark(x.0.node));
-        }
+        last = next;
     }
 
     // Headings: none at all, and ordinary text made to look like one.
@@ -253,12 +293,19 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
             is
         })
         .collect();
+    // A centred line right above a table with no caption is the table's title, except the document's own first line.
+    for at in 1..with_words.len().saturating_sub(1) {
+        if let (Block::Para(n), Block::Table(t)) = (with_words[at], with_words[at + 1]) {
+            looks[at] &= !(paras[&n].centred && wants_caption(d, &paras, &body, t));
+        }
+    }
     // A long numbered line belongs with the ones before and after it: "4." is a heading when "3." or "5." is.
     while let Some(k) = long.iter().position(|(_, n, l)| numbers.iter().any(|(m, o)| o == l && m.abs_diff(*n) == 1)) {
         let (at, number, look) = long.remove(k);
         looks[at] = true;
         numbers.push((number, look));
     }
+    let mut heads: BTreeSet<usize> = BTreeSet::new();
     let mut i = 0;
     while i < looks.len() {
         let mut end = i;
@@ -269,11 +316,49 @@ pub(crate) fn check(w: &Word, c: &mut Collector) {
         if end > i && end - i <= 2 && end < looks.len() {
             for b in &with_words[i..end] {
                 if let Block::Para(n) = b {
+                    heads.insert(*n);
                     c.found(Finding::new("heading-unmarked", Status::NeedsReview, None, place(&paras[n]), &[("text", short(&paras[n].text, 80))]));
                 }
             }
         }
         i = end.max(i) + 1;
+    }
+
+    // Lists and outlines typed by hand, in the body, in each cell and in each text box.
+    let mut containers = vec![body.clone()];
+    for x in d.find_all("w:tc").into_iter().chain(d.find_all("w:txbxcontent")).filter(|&x| !in_fallback(d, x)) {
+        let mut b = Vec::new();
+        blocks(d, x, &mut b);
+        containers.push(b);
+    }
+    for list in &containers {
+        let mut nodes = Vec::new();
+        let mut lines = Vec::new();
+        for b in list {
+            let p = match b {
+                Block::Para(n) => paras.get(n),
+                Block::Table(_) => None,
+            };
+            // An empty line between two items does not end the list.
+            if p.map_or(false, |p| !p.words()) {
+                continue;
+            }
+            if p.is_some() {
+                c.check("list-unmarked");
+            }
+            nodes.push(p);
+            lines.push(match p {
+                Some(p) if p.listed && !p.heading => Line::Between,
+                Some(p) if p.can_be_typed() && !heads.contains(&p.node) && !(p.centred && marker(&p.text).is_none()) => typed_line(d, w.styles, p.node),
+                _ => Line::End,
+            });
+        }
+        for o in outlines(&lines) {
+            let at = |i: &Item| nodes[i.line].expect("only a paragraph has a mark");
+            let status = if o.iter().all(|i| matches!(i.marker, Marker::Bullet { sure: false })) { Status::NeedsReview } else { Status::Fail };
+            c.found(Finding::new("list-unmarked", status, None, place(at(&o[0])), &[("items", o.len().to_string()), ("marker", o[0].mark.clone())]));
+            o.iter().for_each(|i| c.mark(at(i).node));
+        }
     }
 
     // Empty paragraphs between things. Word needs one between two tables, and one at the end.
@@ -411,6 +496,20 @@ fn links(w: &Word, at: &dyn Fn(String) -> Where, c: &mut Collector) {
     }
 }
 
+/// Whether a table of two rows and columns or more has no title in its properties, and no caption above or below it in the
+/// list of blocks it is in.
+fn wants_caption(d: &Dom, paras: &BTreeMap<usize, Para>, list: &[Block], t: usize) -> bool {
+    let child = |n: usize, name: &str| d.element_children(n).find(|&x| d.local(x) == Some(name));
+    let rows: Vec<usize> = d.element_children(t).filter(|&r| d.local(r) == Some("tr")).collect();
+    if rows.len() < 2 || rows.iter().all(|&r| d.element_children(r).filter(|&x| d.local(x) == Some("tc")).count() < 2) {
+        return false;
+    }
+    let titled = child(t, "tblpr").map_or(false, |p| ["tblcaption", "tbldescription"].iter().any(|n| child(p, n).and_then(|x| d.attr_local(x, "val")).map_or(false, |v| !v.trim().is_empty())));
+    let is_caption = |b: Option<&Block>| matches!(b, Some(Block::Para(n)) if paras.get(n).map_or(false, |p| p.style == "caption" && p.words()));
+    let k = list.iter().position(|b| *b == Block::Table(t));
+    !titled && !k.map_or(false, |k| (k > 0 && is_caption(list.get(k - 1))) || is_caption(list.get(k + 1)))
+}
+
 fn tables(w: &Word, paras: &BTreeMap<usize, Para>, containers: &[Vec<Block>], at: &dyn Fn(String) -> Where, c: &mut Collector) {
     let d = w.d;
     let child = |n: usize, name: &str| d.element_children(n).find(|&x| d.local(x) == Some(name));
@@ -470,13 +569,7 @@ fn tables(w: &Word, paras: &BTreeMap<usize, Para>, containers: &[Vec<Block>], at
             c.found(Finding::new("table-blank", Status::NeedsReview, None, here(), &[("blank", blank)]));
         }
         c.check("table-caption");
-        let titled = child(t, "tblpr").map_or(false, |p| ["tblcaption", "tbldescription"].iter().any(|n| child(p, n).and_then(|x| d.attr_local(x, "val")).map_or(false, |v| !v.trim().is_empty())));
-        let captioned = containers.iter().any(|list| {
-            let k = list.iter().position(|b| *b == Block::Table(t));
-            let is_caption = |b: Option<&Block>| matches!(b, Some(Block::Para(n)) if paras.get(n).map_or(false, |p| p.style == "caption" && p.words()));
-            k.map_or(false, |k| (k > 0 && is_caption(list.get(k - 1))) || is_caption(list.get(k + 1)))
-        });
-        if !titled && !captioned {
+        if containers.iter().filter(|l| l.contains(&Block::Table(t))).all(|l| wants_caption(d, paras, l, t)) {
             c.found(Finding::new("table-caption", Status::NeedsReview, None, here(), &[]));
         }
     }

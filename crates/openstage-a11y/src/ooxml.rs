@@ -111,9 +111,23 @@ pub(crate) struct WStyle {
     pub(crate) numbered: Option<bool>,
     pub(crate) justified: Option<bool>,
     pub(crate) centred: Option<bool>,
+    pub(crate) align: Option<String>,
+    pub(crate) italic: Option<bool>,
+    /// Its font for ordinary letters, as `w:rFonts` names it: `ascii`, or `asciiTheme` for one of the theme's.
+    pub(crate) font: Option<(&'static str, String)>,
+    /// Where its lines start, and its first line from there (less than 0 for a hanging one), in twentieths of a point.
+    pub(crate) left: Option<i32>,
+    pub(crate) first: Option<i32>,
+    /// The height of its lines and the rule for it.
+    pub(crate) line: Option<(u32, String)>,
     /// The space before and after, in twentieths of a point.
     pub(crate) before: Option<u32>,
     pub(crate) after: Option<u32>,
+    /// The space is left to Word, whatever `before` and `after` say.
+    pub(crate) before_auto: Option<bool>,
+    pub(crate) after_auto: Option<bool>,
+    /// No space between paragraphs of one style.
+    pub(crate) close: Option<bool>,
 }
 
 /// What a paragraph's properties (its own or its style's) say about lists and alignment.
@@ -128,12 +142,25 @@ pub(crate) fn para_props(d: &Dom, ppr: usize, s: &mut WStyle) {
                 let v = d.attr_local(p, "val");
                 s.justified = v.map(|v| matches!(v, "both" | "distribute" | "lowKashida" | "mediumKashida" | "highKashida" | "thaiDistribute"));
                 s.centred = v.map(|v| v == "center");
+                s.align = v.map(str::to_string);
             }
             Some("spacing") => {
                 let space = |k: &str| d.attr_local(p, k).and_then(|v| v.parse().ok());
                 s.before = space("before").or(s.before);
                 s.after = space("after").or(s.after);
+                let auto = |k: &str| d.attr_local(p, k).map(|v| matches!(v, "1" | "true" | "on"));
+                s.before_auto = auto("beforeautospacing").or(s.before_auto);
+                s.after_auto = auto("afterautospacing").or(s.after_auto);
+                if let Some(l) = space("line") {
+                    s.line = Some((l, d.attr_local(p, "linerule").unwrap_or("auto").to_string()));
+                }
             }
+            Some("ind") => {
+                let size = |k: &str| d.attr_local(p, k).and_then(|v| v.parse::<i32>().ok());
+                s.left = size("start").or(size("left")).or(s.left);
+                s.first = size("hanging").map(|h| -h).or(size("firstline")).or(s.first);
+            }
+            Some("contextualspacing") => s.close = Some(true_flag(d, p)),
             _ => {}
         }
     }
@@ -145,6 +172,8 @@ fn run_props(d: &Dom, rpr: usize, s: &mut WStyle) {
             Some("color") => s.color = d.attr_local(p, "val").map(str::to_string),
             Some("sz") => s.size = d.attr_local(p, "val").and_then(|v| v.parse().ok()),
             Some("b") => s.bold = Some(true_flag(d, p)),
+            Some("i") => s.italic = Some(true_flag(d, p)),
+            Some("rfonts") => s.font = d.attr_local(p, "asciitheme").map(|v| ("asciiTheme", v.to_string())).or(d.attr_local(p, "ascii").map(|v| ("ascii", v.to_string()))).or(s.font.take()),
             Some("shd") => s.shading = d.attr_local(p, "fill").and_then(ooxml_hex),
             Some("highlight") => s.shading = d.attr_local(p, "val").and_then(highlight),
             _ => {}
@@ -179,9 +208,16 @@ pub(crate) struct Styles {
     pub(crate) defaults: WStyle,
     /// The style of a paragraph that names none (Normal).
     default_paragraph: Option<String>,
+    /// How far apart the tab stops are that nobody set.
+    pub(crate) tab: i32,
 }
 
 impl Styles {
+    /// What a paragraph says of its place, or its style, or the defaults.
+    pub(crate) fn said<T>(&self, own: &WStyle, style: Option<&str>, of: impl Fn(&WStyle) -> Option<T>) -> Option<T> {
+        of(own).or_else(|| self.chain(style).into_iter().find_map(&of)).or_else(|| of(&self.defaults))
+    }
+
     /// The style a paragraph has: the one it names, else the default one.
     pub(crate) fn paragraph<'a>(&'a self, named: Option<&'a str>) -> Option<&'a str> {
         named.or(self.default_paragraph.as_deref())
@@ -202,6 +238,8 @@ impl Styles {
             if s.color.is_some() { eff.color = s.color.clone(); }
             if s.size.is_some() { eff.size = s.size; }
             if s.bold.is_some() { eff.bold = s.bold; }
+            if s.italic.is_some() { eff.italic = s.italic; }
+            if s.font.is_some() { eff.font = s.font.clone(); }
             if s.shading.is_some() { eff.shading = s.shading; }
         }
         eff
@@ -272,7 +310,9 @@ fn read_styles(zip: &Zip, path: &str) -> Styles {
             para_props(&d, ppr, &mut defaults);
         }
     }
-    Styles { map, defaults, default_paragraph }
+    let settings = path.rsplit_once('/').map_or("settings.xml".into(), |x| format!("{}/settings.xml", x.0));
+    let tab = xml(zip, &settings).and_then(|d| d.attr_local(d.find("w:defaulttabstop")?, "val")?.parse().ok()).filter(|t| *t > 0).unwrap_or(720);
+    Styles { map, defaults, default_paragraph, tab }
 }
 
 pub(crate) fn style_id<'a>(d: &'a Dom, pr: Option<usize>, tag: &str) -> Option<&'a str> {

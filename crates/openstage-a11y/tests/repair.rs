@@ -70,12 +70,12 @@ fn difference(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
 fn may_touch(rule: &str) -> &'static [&'static str] {
     match rule {
         "page-title" | "page-lang" => &[],
-        "heading-unmarked" | "heading-start" | "heading-order" | "heading-deep" => &["w:pPr", "w:pStyle", "w:outlineLvl", "w:spacing", "w:rPr", "w:sz", "w:szCs", "w:color"],
+        "heading-unmarked" | "heading-start" | "heading-order" | "heading-deep" => &["w:pPr", "w:pStyle", "w:outlineLvl", "w:spacing", "w:ind", "w:jc", "w:rPr", "w:rFonts", "w:b", "w:bCs", "w:i", "w:iCs", "w:sz", "w:szCs", "w:color"],
         "heading-empty" => &["w:p", "w:pPr", "w:pStyle", "w:r"],
         "alt-missing" | "alt-weak" => &["wp:docPr", "v:shape"],
         "contrast-text" => &["w:rPr", "w:color"],
         "table-headers" => &["w:trPr", "w:tblHeader"],
-        "table-caption" => &["w:tblPr", "w:tblCaption"],
+        "table-caption" => &["#", "w:p", "w:pPr", "w:pStyle", "w:keepNext", "w:r", "w:t", "w:fldSimple"],
         "table-blank" => &["w:tr", "w:trPr", "w:tc", "w:tcPr", "w:p", "w:gridCol", "w:cantSplit"],
         "list-unmarked" => &["#", "w:t", "w:tab", "w:sym", "w:pPr", "w:numPr", "w:ilvl", "w:numId", "w:ind"],
         "link-name" | "link-vague" | "link-address" | "link-same-words" => &["#", "w:t", "w:r"],
@@ -237,7 +237,7 @@ fn empty_paragraphs_leave_their_space_and_their_bookmarks() {
     let bytes = made(&body, &[]);
     let r = fix(&bytes, &[Choice::accept("spacing-empty word/document.xml#object=paragraph 2")], false);
     let doc = text(&r.bytes, DOC);
-    assert!(doc.contains("<w:pPr><w:spacing w:after=\"480\"/></w:pPr><w:r><w:t>One</w:t></w:r></w:p><w:bookmarkStart w:id=\"1\" w:name=\"b\"/><w:bookmarkEnd w:id=\"1\"/><w:p><w:r><w:t>Two"), "{doc}");
+    assert!(doc.contains("<w:pPr><w:spacing w:after=\"506\"/></w:pPr><w:r><w:t>One</w:t></w:r></w:p><w:bookmarkStart w:id=\"1\" w:name=\"b\"/><w:bookmarkEnd w:id=\"1\"/><w:p><w:r><w:t>Two"), "{doc}");
     assert!(doc.contains("<w:del w:id=\"2\"") && doc.contains("w:type=\"page\""));
     assert!(doc.starts_with("\u{FEFF}<?xml version=\"1.0\"?>\r\n"));
 }
@@ -430,4 +430,137 @@ fn a_table_gets_the_title_the_file_gives_it() {
     for above in [&["The work is below."][..], &["Table 2"], &["Table manners"], &[]] {
         assert_eq!(title(above, &names), None, "{above:?}");
     }
+}
+
+/// The answers to every offer of one rule.
+fn accept(bytes: &[u8], rule: &str) -> (Vec<Offer>, Repaired) {
+    let mine: Vec<Offer> = offers("a.docx", bytes, &Default::default()).unwrap().offers.into_iter().filter(|o| o.rule == rule).collect();
+    let r = fix(bytes, &mine.iter().map(answer).collect::<Vec<_>>(), false);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    (mine, r)
+}
+
+/// The lists of a repaired file, counted as Word counts them: each line's level, number and place.
+fn counted(bytes: &[u8]) -> Vec<String> {
+    let (doc, list) = (text(bytes, DOC), text(bytes, "word/numbering.xml"));
+    let get = |s: &str, tag: &str, a: &str| -> Option<String> { Some(s.split_once(&format!("<{tag} "))?.1.split_once('>')?.0.split_once(&format!("{a}=\""))?.1.split_once('"')?.0.to_string()) };
+    let mut state: BTreeMap<(String, usize), u32> = BTreeMap::new();
+    let mut out = Vec::new();
+    for p in doc.split("<w:p>").filter(|p| p.contains("<w:numId ")) {
+        let (num, level) = (get(p, "w:numId", "w:val").unwrap(), get(p, "w:ilvl", "w:val").unwrap().parse::<usize>().unwrap());
+        let kind = get(list.split(&format!("<w:num w:numId=\"{num}\">")).nth(1).unwrap(), "w:abstractNumId", "w:val").unwrap();
+        let lvl = list.split(&format!("w:abstractNumId=\"{kind}\"><w:multi")).nth(1).unwrap().split("</w:abstractNum>").next().unwrap().split(&format!("<w:lvl w:ilvl=\"{level}\">")).nth(1).unwrap().split("</w:lvl>").next().unwrap();
+        let start: u32 = get(lvl, "w:start", "w:val").unwrap().parse().unwrap();
+        let n = *state.entry((num.clone(), level)).and_modify(|n| *n += 1).or_insert(start);
+        state.retain(|k, _| k.0 != num || k.1 <= level);
+        let letter = |a: u8| ((a + (n - 1) as u8) as char).to_string();
+        let roman = ["", "i", "ii", "iii", "iv", "v", "vi"];
+        let shown = match get(lvl, "w:numFmt", "w:val").unwrap().as_str() {
+            "decimal" => n.to_string(),
+            "lowerLetter" => letter(b'a'),
+            "upperLetter" => letter(b'A'),
+            "lowerRoman" => roman[n as usize].to_string(),
+            "upperRoman" => roman[n as usize].to_uppercase(),
+            _ => String::new(),
+        };
+        let ind = if p.contains("<w:ind ") { p } else { lvl };
+        let at = get(ind, "w:ind", "w:left").unwrap().parse::<i32>().unwrap() - get(ind, "w:ind", "w:hanging").unwrap().parse::<i32>().unwrap();
+        out.push(format!("{level} {} {at}", get(lvl, "w:lvlText", "w:val").unwrap().replace(&format!("%{}", level + 1), &shown)));
+    }
+    out
+}
+
+#[test]
+fn an_outline_becomes_one_list_with_every_number_and_place_as_typed() {
+    let line = |at: u32, words: &str| if at == 0 { p("", words) } else { p(&format!("<w:ind w:left=\"{at}\"/>"), words) };
+    let body = [
+        line(0, "I. Culture"), line(720, "A. Symbols"), line(1440, "1. Words"), line(1440, "2. Things"), line(720, "B. Rites"),
+        line(0, "II. Climate"), line(720, "A. Warm"), line(1440, "1. Open"), line(2160, "i. One"), line(2160, "ii. Two"), line(2160, "iv. Four"), line(1440, "2, Closed"),
+        line(0, "IV. Change"), line(720, "A. Slow"), line(0, "IV. Again"), line(720, "A. Fast"), line(720, "B. Faster"), line(0, "V. End"),
+        p("", "Read this part before the class."),
+    ].concat();
+    let (o, r) = accept(&made(&body, &[]), "list-unmarked");
+    assert_eq!(o.len(), 1);
+    let after = o[0].after.as_deref().unwrap();
+    assert!(after.starts_with("One list of 4 levels") && after.contains("\"iv.\" comes after \"ii.\", \"IV.\" comes after \"II.\", \"IV.\" comes after \"IV.\". They stay") && after.ends_with("\"2,\" becomes \"2.\"."), "{after}");
+    assert!(o[0].before.ends_with("... and 6 more lines"));
+    let want = ["0 I. 0", "1 A. 720", "2 1. 1440", "2 2. 1440", "1 B. 720", "0 II. 0", "1 A. 720", "2 1. 1440", "3 i. 2160", "3 ii. 2160", "3 iv. 2160", "2 2. 1440", "0 IV. 0", "1 A. 720", "0 IV. 0", "1 A. 720", "1 B. 720", "0 V. 0"];
+    assert_eq!(counted(&r.bytes), want);
+    assert!(!rules(&r.after).contains(&"list-unmarked"));
+}
+
+#[test]
+fn items_line_up_however_they_were_set_in() {
+    let tab = |ppr: &str, words: &str| p(ppr, "").replace("<w:t></w:t>", &format!("<w:tab/><w:t>{words}</w:t>"));
+    let body = [tab("", "1. One"), tab("", "2. Two"), p("<w:ind w:left=\"720\"/>", "3. Three"), p("<w:ind w:firstLine=\"720\"/>", "4. Four"), p("<w:ind w:left=\"1440\" w:hanging=\"720\"/>", "5. Five")].concat();
+    let (_, r) = accept(&made(&body, &[]), "list-unmarked");
+    assert_eq!(counted(&r.bytes), ["0 1. 720", "0 2. 720", "0 3. 720", "0 4. 720", "0 5. 720"]);
+    assert!(!text(&r.bytes, DOC).contains("<w:tab/>"));
+}
+
+#[test]
+fn a_new_heading_looks_as_its_line_did() {
+    let styles = "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"100\" w:beforeAutospacing=\"1\"/><w:ind w:left=\"300\"/><w:jc w:val=\"center\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/><w:i/></w:rPr></w:style></w:styles>";
+    let r = fix(&made(&p("<w:ind w:hanging=\"360\"/>", "Office hours"), &[("word/styles.xml", styles)]), &[Choice::answer("heading-unmarked word/document.xml#object=paragraph 1", "1")], false);
+    let doc = text(&r.bytes, DOC);
+    assert!(doc.contains("<w:pStyle w:val=\"Heading1\"/><w:spacing w:before=\"0\" w:beforeAutospacing=\"0\"/><w:ind w:hanging=\"360\" w:left=\"0\"/><w:jc w:val=\"left\"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:i w:val=\"0\"/><w:iCs w:val=\"0\"/></w:rPr>"), "{doc}");
+}
+
+#[test]
+fn a_table_gets_a_caption_people_can_see() {
+    let row = |cells: &[&str]| format!("<w:tr>{}</w:tr>", cells.iter().map(|c| format!("<w:tc>{}</w:tc>", p("", c))).collect::<String>());
+    let table = |first: &[&str]| format!("<w:tbl><w:tblPr/><w:tblGrid/>{}{}{}</w:tbl>", row(first), row(&["Work", "Points"]), row(&["Quiz", "10"]));
+    let plain = |doc: &str| doc.replace("</w:p>", "\n").split('<').filter_map(|x| x.split_once('>')).map(|x| x.1).collect::<String>();
+    let centred = "<w:jc w:val=\"center\"/>";
+    let body = [p("", "The course"), p(centred, "How the work is graded"), p("", ""), table(&["Kind", "Weight"]), p("", "More."), table(&["What counts this year"]), p("", "Last."), table(&["Day", "Room"]), p("", "End.")].concat();
+    let (o, r) = accept(&made(&body, &[]), "table-caption");
+    let suggested: Vec<Option<&str>> = o.iter().map(|o| o.suggestion.as_deref()).collect();
+    assert_eq!(suggested, [Some("How the work is graded"), Some("What counts this year"), None]);
+    let words = plain(&text(&r.bytes, DOC));
+    assert!(words.contains("The course\n\nTable 1. How the work is graded\nKind\n"), "{words}");
+    assert!(words.contains("More.\nTable 2. What counts this year\nWork\n"), "{words}");
+    assert!(words.contains("Last.\nTable 3. Words for table-caption &amp; \"more\"\nDay\n"), "{words}");
+    assert!(!rules(&r.after).contains(&"table-caption"));
+    // The row under a title that was moved out names the columns.
+    assert!(o[1].action.contains("and mark the next row as its header row.") && text(&r.bytes, DOC).contains("<w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>Work"), "{}", text(&r.bytes, DOC));
+
+    // Tables numbered by hand keep those numbers, and get no others.
+    let body = [p("", "The course"), p("", "Table 4. Weights"), table(&["Kind", "Weight"]), p("", "More."), table(&["What counts this year"]), p("", "End.")].concat();
+    let r = accept(&made(&body, &[]), "table-caption").1;
+    let doc = text(&r.bytes, DOC);
+    assert!(!doc.contains("SEQ") && plain(&doc).contains("Table 4. Weights\nKind") && plain(&doc).contains("More.\nWhat counts this year\nWork"), "{doc}");
+
+    // A heading above a table stays one, and its words are suggested.
+    let body = [p("", "The course"), p("<w:pStyle w:val=\"Heading2\"/>", "Grading"), table(&["Kind", "Weight"]), p("", "End.")].concat();
+    let r = accept(&made(&body, &[]), "table-caption").1;
+    assert!(plain(&text(&r.bytes, DOC)).contains("Grading\nTable 1. Grading\nKind"));
+}
+
+#[test]
+fn a_page_break_before_a_typed_number_or_a_title_stays() {
+    let brk = |words: &str| p("", words).replace("<w:t>", "<w:br w:type=\"page\"/><w:t>");
+    let table = "<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:p><w:r><w:t>Day</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Room</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Monday</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let body = [p("", "I. One"), brk("II. Two"), p("", "III. Three").replace("<w:t>", "<w:br/><w:t>"), p("", "Some words."), brk("Table 1. Rooms"), table.into(), p("", "End.")].concat();
+    let doc = text(&accept(&made(&body, &[]), "list-unmarked").1.bytes, DOC);
+    assert!(doc.contains("<w:pageBreakBefore/><w:numPr>") && doc.contains("<w:t>Two</w:t>") && doc.matches("w:type=\"page\"").count() == 1, "{doc}");
+    // An empty line before a mark leaves its space.
+    assert!(doc.contains("w:before=\""), "{doc}");
+    let doc = text(&accept(&made(&body, &[]), "table-caption").1.bytes, DOC);
+    assert!(doc.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/><w:pageBreakBefore/>") && doc.matches("w:type=\"page\"").count() == 1, "{doc}");
+}
+
+#[test]
+fn a_table_keeps_its_top_line_when_its_title_row_goes() {
+    let cell = |line: &str, words: &str| format!("<w:tc><w:tcPr><w:tcW w:w=\"10\" w:type=\"dxa\"/><w:tcBorders>{line}</w:tcBorders></w:tcPr>{}</w:tc>", p("", words));
+    let table = |line: &str| {
+        let none = "<w:top w:val=\"nil\"/><w:bottom w:val=\"single\"/>";
+        format!("<w:tbl><w:tblPr/><w:tblGrid/><w:tr>{}</w:tr><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>", cell(line, "Rooms this term"), cell(none, "Day"), cell(none, "Room"), cell("", "Monday"), cell("", "12"))
+    };
+    let after = |line: &str| text(&accept(&made(&[p("", "First."), table(line), p("", "End.")].concat(), &[]), "table-caption").1.bytes, DOC);
+    // The table's own line shows again.
+    let doc = after("<w:bottom w:val=\"nil\"/>");
+    assert_eq!((doc.matches("w:val=\"nil\"").count(), doc.matches("<w:tcBorders><w:bottom w:val=\"single\"/></w:tcBorders>").count()), (0, 2), "{doc}");
+    // A line of the title row's own moves down.
+    let doc = after("<w:top w:val=\"double\"/><w:bottom w:val=\"nil\"/>");
+    assert_eq!(doc.matches("<w:tcBorders><w:top w:val=\"double\"/><w:bottom w:val=\"single\"/></w:tcBorders>").count(), 2, "{doc}");
 }

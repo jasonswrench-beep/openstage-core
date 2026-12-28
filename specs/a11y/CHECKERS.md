@@ -96,7 +96,7 @@ values each role allows; a table header over 120 characters (YuJa, Minor); and w
   Moodle toolkit's heatmap, and Pope Tech's Canvas guide.
 
 **Not known**: how YuJa Panorama recognises a table's caption. `table-caption` accepts a title or description in the table's
-properties, or a paragraph in the Caption style directly above or below. Test both in Panorama before relying on either.
+properties, or a paragraph in the Caption style directly above or below. The repair writes the caption, which people can see. Test both in Panorama before relying on either.
 
 Sources: [Ally](https://help.anthology.com/ally-lms/en/administrators/ally-accessibility-checklist.html),
 [YuJa Panorama](https://support.yuja.com/hc/en-us/articles/360053990193),
