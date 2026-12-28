@@ -109,52 +109,43 @@ impl Dom {
         self.nodes[i].line
     }
 
+    /// The elements under `i` (not `i` itself), in document order, one at a time.
+    fn walk(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut stack: Vec<usize> = self.nodes[i].children.iter().rev().copied().collect();
+        std::iter::from_fn(move || {
+            let n = stack.pop()?;
+            stack.extend(self.nodes[n].children.iter().rev());
+            Some(n)
+        })
+        .filter(|&n| matches!(self.nodes[n].kind, Kind::Element { .. }))
+    }
+
     /// Every element, in document order.
     pub fn elements(&self) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut stack = vec![0usize];
-        while let Some(i) = stack.pop() {
-            if matches!(self.nodes[i].kind, Kind::Element { .. }) {
-                out.push(i);
-            }
-            for &c in self.nodes[i].children.iter().rev() {
-                stack.push(c);
-            }
-        }
-        out
+        self.walk(0).collect()
     }
 
     /// Every element under `i` (not `i` itself), in document order.
     pub fn descendants(&self, i: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut stack: Vec<usize> = self.nodes[i].children.iter().rev().copied().collect();
-        while let Some(n) = stack.pop() {
-            if matches!(self.nodes[n].kind, Kind::Element { .. }) {
-                out.push(n);
-            }
-            for &c in self.nodes[n].children.iter().rev() {
-                stack.push(c);
-            }
-        }
-        out
+        self.walk(i).collect()
     }
 
     /// The first element of this name, in document order.
     pub fn find(&self, name: &str) -> Option<usize> {
-        self.elements().into_iter().find(|&i| self.is(i, name))
+        self.find_in(0, name)
     }
 
     pub fn find_all(&self, name: &str) -> Vec<usize> {
-        self.elements().into_iter().filter(|&i| self.is(i, name)).collect()
+        self.find_all_in(0, name)
     }
 
     /// The first element under `i` of this name.
     pub fn find_in(&self, i: usize, name: &str) -> Option<usize> {
-        self.descendants(i).into_iter().find(|&n| self.is(n, name))
+        self.walk(i).find(|&n| self.is(n, name))
     }
 
     pub fn find_all_in(&self, i: usize, name: &str) -> Vec<usize> {
-        self.descendants(i).into_iter().filter(|&n| self.is(n, name)).collect()
+        self.walk(i).filter(|&n| self.is(n, name)).collect()
     }
 
     pub fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {

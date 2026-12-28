@@ -63,7 +63,9 @@ impl Look {
     /// The names a slide uses (`tx1`, `bg1`) as the theme's (`dk1`, `lt1`), by the slide's own map or its master's.
     fn theme_name(&self, slide: &Dom, name: &str) -> String {
         let name = name.to_ascii_lowercase();
-        let own = slide.find("a:overrideclrmapping").and_then(|m| slide.attr(m, &name));
+        // Asked for every shape and piece of text, so it is looked for only where it stands.
+        let map = slide.element_children(slide.root()).find_map(|s| child(slide, s, "clrmapovr")).and_then(|o| child(slide, o, "overrideclrmapping"));
+        let own = map.and_then(|m| slide.attr(m, &name));
         let from_master = || self.master.as_ref().and_then(|m| m.d.find("p:clrmap").and_then(|n| m.d.attr(n, &name)));
         own.or_else(from_master).map(str::to_ascii_lowercase).unwrap_or_else(|| {
             match name.as_str() {
