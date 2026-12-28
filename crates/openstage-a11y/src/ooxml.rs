@@ -474,7 +474,15 @@ pub(crate) fn read_docx(bytes: &[u8], c: &mut Collector) -> Result<WordFile, Str
     Ok(WordFile { main, d, styles })
 }
 
-pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
+/// A presentation as the checks read it.
+pub(crate) struct SlidesFile {
+    /// The part with the list of slides.
+    pub(crate) main: String,
+    /// The slides' parts, in order.
+    pub(crate) slides: Vec<String>,
+}
+
+pub(crate) fn read_pptx(bytes: &[u8], c: &mut Collector) -> Result<SlidesFile, String> {
     let zip = Zip::open(bytes)?;
     let main = rel_target(&zip, "_rels/.rels", "", "/officeDocument").unwrap_or_else(|| "ppt/presentation.xml".to_string());
     let pres = xml(&zip, &main).ok_or("it has no presentation part, so it is not a PowerPoint file")?;
@@ -553,6 +561,7 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                     if !first {
                         let id = d.find_in(gf, "p:cnvpr").and_then(|p| d.attr(p, "id")).map(str::to_string);
                         c.found(Finding::new("table-headers", Status::Fail, None, Where { file: Some(path.clone()), slide: Some(n), id, ..Where::default() }, &[]));
+                        c.mark(tbl);
                     }
                 }
             }
@@ -571,6 +580,7 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
                 let plain: String = text.to_lowercase().chars().filter(|ch| ch.is_alphanumeric() || ch.is_whitespace()).collect();
                 if VAGUE.contains(&squash(&plain).as_str()) {
                     c.found(Finding::new("link-vague", Status::NeedsReview, None, Where { file: Some(path.clone()), slide: Some(n), id, ..Where::default() }, &[("text", squash(&text))]));
+                    c.mark(r);
                 }
             }
         }
@@ -588,5 +598,5 @@ pub fn check_pptx(bytes: &[u8], c: &mut Collector) -> Result<u32, String> {
         c.ask("captions-accuracy");
         c.ask("flashing");
     }
-    Ok(slides.len() as u32)
+    Ok(SlidesFile { main, slides })
 }

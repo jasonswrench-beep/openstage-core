@@ -6,11 +6,12 @@ use crate::dom::{squash, Dom};
 use crate::ooxml::{ooxml_hex, rel_target, xml};
 use crate::paths::dir;
 use crate::report::{Collector, Finding, Status, Where};
-use crate::text::{other_language, short, typed_lists, SMALL_POINTS};
+use crate::outline::{outlines, Item, Line};
+use crate::text::{other_language, short, Marker, SMALL_POINTS};
 use crate::zip::Zip;
 use std::collections::BTreeMap;
 
-fn child(d: &Dom, n: usize, name: &str) -> Option<usize> {
+pub(crate) fn child(d: &Dom, n: usize, name: &str) -> Option<usize> {
     d.element_children(n).find(|&x| d.local(x) == Some(name))
 }
 
@@ -29,7 +30,7 @@ pub(crate) struct Look {
     colours: BTreeMap<String, Rgb>,
 }
 
-fn rels_of(path: &str) -> String {
+pub(crate) fn rels_of(path: &str) -> String {
     format!("{}/_rels/{}.rels", dir(path), path.rsplit('/').next().unwrap_or(path))
 }
 
@@ -130,6 +131,14 @@ impl Look {
         t.d.element_children(style).next().and_then(|v| self.colour(slide, &t.d, v, ph)).map_or(Fill::Unknown, Fill::Colour)
     }
 
+    /// Black or white, whichever is read more easily on the slide's background.
+    pub(crate) fn plain_text(&self, slide: &Dom) -> Rgb {
+        match self.background(slide) {
+            Fill::Colour(bg) if crate::contrast::ratio([255; 3], bg) > crate::contrast::ratio([0; 3], bg) => [255; 3],
+            _ => [0; 3],
+        }
+    }
+
     fn background(&self, slide: &Dom) -> Fill {
         let layers = [Some(slide), self.layout.as_ref().map(|p| &p.d), self.master.as_ref().map(|p| &p.d)];
         for d in layers.into_iter().flatten() {
@@ -147,7 +156,7 @@ impl Look {
     }
 
     /// The same placeholder on the layout and on the master, nearest first.
-    fn placeholders(&self, slide: &Dom, sp: usize) -> Vec<(&Dom, usize)> {
+    pub(crate) fn placeholders(&self, slide: &Dom, sp: usize) -> Vec<(&Dom, usize)> {
         let Some(ph) = slide.find_in(sp, "p:ph") else { return Vec::new() };
         let kind = |d: &Dom, p: usize| match d.attr(p, "type").unwrap_or("obj") {
             "ctrTitle" => "title".to_string(),
@@ -220,9 +229,9 @@ fn lightness(rgb: Rgb, f: impl Fn(f64) -> f64) -> Rgb {
 }
 
 /// Left, top, right and bottom, in the slide's units.
-type Rect = [f64; 4];
+pub(crate) type Rect = [f64; 4];
 
-fn rect(d: &Dom, n: usize) -> Option<Rect> {
+pub(crate) fn rect(d: &Dom, n: usize) -> Option<Rect> {
     let pr = ["sppr", "grpsppr"].iter().find_map(|p| child(d, n, p))?;
     let x = child(d, pr, "xfrm")?;
     let num = |e: usize, a: &str| d.attr(e, a).and_then(|v| v.parse::<f64>().ok());
@@ -232,7 +241,7 @@ fn rect(d: &Dom, n: usize) -> Option<Rect> {
 }
 
 /// Where a shape is on the slide, with the groups it is in worked through: a group has its own measure inside.
-fn placed(d: &Dom, n: usize) -> Option<Rect> {
+pub(crate) fn placed(d: &Dom, n: usize) -> Option<Rect> {
     let mut r = rect(d, n)?;
     for g in d.ancestors(n).filter(|&a| d.is(a, "p:grpsp")) {
         let Some(outer) = rect(d, g) else { continue };
@@ -256,7 +265,7 @@ fn fills_frame(d: &Dom, n: usize) -> bool {
     !turned && shape == "rect" && child(d, pr, "custgeom").is_none()
 }
 
-fn meets(a: Rect, b: Rect) -> bool {
+pub(crate) fn meets(a: Rect, b: Rect) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
@@ -282,13 +291,145 @@ fn described(d: &Dom, pr: usize) -> bool {
     !d.attr(pr, "descr").unwrap_or("").trim().is_empty() || d.descendants(pr).into_iter().any(|e| d.local(e) == Some("decorative") && matches!(d.attr(e, "val"), Some("1" | "true")))
 }
 
+/// The words in something, with a space where a line or a paragraph ends.
+pub(crate) fn words(d: &Dom, n: usize) -> String {
+    let mut out = String::new();
+    for x in d.descendants(n) {
+        match d.local(x) {
+            Some("t") => out.push_str(&d.text_raw(x)),
+            Some("br" | "p") => out.push(' '),
+            _ => {}
+        }
+    }
+    squash(&out)
+}
+
+/// The slide's title boxes, with words in them or not.
+pub(crate) fn title_boxes(d: &Dom) -> Vec<usize> {
+    d.find_all("p:sp").into_iter().filter(|&sp| d.find_in(sp, "p:ph").map_or(false, |ph| matches!(d.attr(ph, "type"), Some("title" | "ctrTitle")))).collect()
+}
+
 /// A slide's title, when it has one with words.
 pub(crate) fn title(d: &Dom) -> Option<String> {
-    d.find_all("p:sp").into_iter().find_map(|sp| {
-        let ph = d.find_in(sp, "p:ph")?;
-        let text = squash(&d.find_all_in(sp, "a:t").into_iter().map(|t| d.text_raw(t)).collect::<String>());
-        (matches!(d.attr(ph, "type"), Some("title" | "ctrTitle")) && !text.is_empty()).then_some(text)
-    })
+    title_boxes(d).into_iter().map(|sp| words(d, sp)).find(|t| !t.is_empty())
+}
+
+/// Where the look of a shape's text is set, beside the text itself.
+pub(crate) struct Sources<'s> {
+    /// List styles, nearest first: the shape's own, its placeholder's on the layout and the master, the master's text
+    /// styles, and the presentation's.
+    lists: Vec<(&'s Dom, usize)>,
+    /// How many of them are the shape's own or its placeholder's.
+    own: usize,
+}
+
+impl<'s> Sources<'s> {
+    /// What is said about a level (from 1), nearest first.
+    fn level(&self, level: u32) -> Vec<(&'s Dom, usize)> {
+        let name = format!("lvl{level}ppr");
+        self.lists.iter().filter_map(|&(q, l)| child(q, l, &name).map(|x| (q, x))).collect()
+    }
+
+    /// Whether two levels look the same but for where they start and their bullets.
+    pub(crate) fn alike(&self, a: u32, b: u32) -> bool {
+        fn same(p: (&Dom, usize), q: (&Dom, usize), top: bool) -> bool {
+            let attrs = |(d, n): (&Dom, usize)| -> Vec<(String, String)> { d.attrs(n).iter().filter(|x| !top || !matches!(x.0.as_str(), "marl" | "indent")).cloned().collect() };
+            let kids = |(d, n): (&Dom, usize)| -> Vec<usize> { d.element_children(n).filter(|&x| !top || !d.local(x).unwrap_or("").starts_with("bu")).collect() };
+            let (x, y) = (kids(p), kids(q));
+            attrs(p) == attrs(q) && x.len() == y.len() && x.iter().zip(&y).all(|(&x, &y)| p.0.name(x) == q.0.name(y) && same((p.0, x), (q.0, y), false))
+        }
+        self.lists.iter().all(|&(d, l)| match (child(d, l, &format!("lvl{a}ppr")), child(d, l, &format!("lvl{b}ppr"))) {
+            (Some(x), Some(y)) => same((d, x), (d, y), true),
+            (x, y) => x.is_none() && y.is_none(),
+        })
+    }
+}
+
+pub(crate) fn sources<'s>(d: &'s Dom, look: &'s Look, sp: usize) -> Sources<'s> {
+    let mut lists: Vec<(&Dom, usize)> = Vec::new();
+    lists.extend(child(d, sp, "txbody").and_then(|b| child(d, b, "lststyle")).map(|l| (d, l)));
+    for (p, s) in look.placeholders(d, sp) {
+        lists.extend(child(p, s, "txbody").and_then(|b| child(p, b, "lststyle")).map(|l| (p, l)));
+    }
+    let own = lists.len();
+    if let Some(m) = &look.master {
+        let list = match d.find_in(sp, "p:ph").map(|p| d.attr(p, "type").unwrap_or("obj")) {
+            Some("title" | "ctrTitle") => "p:titlestyle",
+            Some("body" | "subTitle" | "obj") => "p:bodystyle",
+            _ => "p:otherstyle",
+        };
+        lists.extend(m.d.find(list).map(|l| (&m.d, l)));
+    }
+    if let Some(p) = &look.defaults {
+        lists.extend(p.d.find("p:defaulttextstyle").map(|l| (&p.d, l)));
+    }
+    Sources { lists, own }
+}
+
+/// How much of their size PowerPoint shows a shape's words at, to make them fit.
+pub(crate) fn shrunk(d: &Dom, sp: usize) -> f64 {
+    let fit = child(d, sp, "txbody").and_then(|b| child(d, b, "bodypr")).and_then(|b| child(d, b, "normautofit"));
+    let scale = fit.and_then(|f| d.attr(f, "fontscale")).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok());
+    scale.map_or(1.0, |v| if v > 1000.0 { v / 100_000.0 } else { v / 100.0 })
+}
+
+/// The level of a paragraph, from 1.
+pub(crate) fn level(d: &Dom, p: usize) -> u32 {
+    child(d, p, "ppr").and_then(|x| d.attr(x, "lvl")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) + 1
+}
+
+/// Something said about a run by itself (`sz`, `b`), or about the text of its level. The names are in small letters.
+pub(crate) fn run_said(d: &Dom, from: &Sources, p: usize, r: usize, name: &str) -> Option<String> {
+    let own = child(d, r, "rpr").and_then(|x| d.attr(x, name));
+    let paragraph = || child(d, p, "ppr").and_then(|x| child(d, x, "defrpr")).and_then(|x| d.attr(x, name));
+    let level = || from.level(level(d, p)).into_iter().find_map(|(q, l)| child(q, l, "defrpr").and_then(|x| q.attr(x, name)));
+    own.or_else(paragraph).or_else(level).map(str::to_string)
+}
+
+/// The size of a run in points, before PowerPoint shrinks it. With nothing said anywhere, PowerPoint uses 18.
+pub(crate) fn run_points(d: &Dom, from: &Sources, p: usize, r: usize) -> f64 {
+    run_said(d, from, p, r, "sz").and_then(|v| v.parse::<f64>().ok()).map_or(18.0, |v| v / 100.0)
+}
+
+/// Where a paragraph's words start, and its first line from there, in the slide's units.
+pub(crate) fn stand(d: &Dom, from: &Sources, p: usize) -> (i64, i64) {
+    let said = |name: &str| {
+        let own = child(d, p, "ppr").and_then(|x| d.attr(x, name));
+        own.or_else(|| from.level(level(d, p)).into_iter().find_map(|(q, l)| q.attr(l, name))).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0)
+    };
+    (said("marl"), said("indent"))
+}
+
+/// The paragraphs of a shape.
+pub(crate) fn paragraphs(d: &Dom, sp: usize) -> Vec<usize> {
+    child(d, sp, "txbody").map_or_else(Vec::new, |b| d.element_children(b).filter(|&p| d.local(p) == Some("p")).collect())
+}
+
+/// The words of a paragraph as they are typed.
+fn typed(d: &Dom, p: usize) -> String {
+    d.descendants(p).into_iter().map(|x| match d.local(x) { Some("t") => d.text_raw(x), Some("br") => "\n".into(), _ => String::new() }).collect()
+}
+
+/// The lists typed by hand in a shape: each line's paragraph, and what it is.
+pub(crate) fn typed_lists(d: &Dom, from: &Sources, sp: usize) -> Vec<Vec<(usize, Item)>> {
+    // Empty lines are passed over.
+    let lines: Vec<(usize, String)> = paragraphs(d, sp).into_iter().map(|p| (p, typed(d, p))).filter(|l| !l.1.trim().is_empty()).collect();
+    let given: Vec<Line> = lines
+        .iter()
+        .map(|(p, text)| {
+            let numbered = child(d, *p, "ppr").map_or(false, |x| child(d, x, "buautonum").is_some());
+            let (left, first) = stand(d, from, *p);
+            // Tabs and spaces before the mark set it in too: a tab an inch, a space about an eighteenth.
+            let before: i64 = text.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 914_400 } else { 50_800 }).sum();
+            if numbered { Line::Between } else { Line::Text { text: text.clone(), at: ((left + first + before) / 635) as i32 } }
+        })
+        .collect();
+    outlines(&given).into_iter().map(|o| o.into_iter().map(|i| (lines[i.line].0, i)).collect()).collect()
+}
+
+/// Whether PowerPoint shows a link in the colour of its text, not in the theme's colour for links.
+pub(crate) fn link_keeps_colour(d: &Dom, link: usize) -> bool {
+    d.descendants(link).into_iter().any(|x| d.local(x) == Some("hlinkclr") && d.attr(x, "val") == Some("tx"))
 }
 
 pub(crate) struct Slide<'a> {
@@ -338,6 +479,7 @@ impl Slide<'_> {
             let merged = d.find_all_in(t, "a:tc").into_iter().any(|x| ["gridspan", "rowspan", "hmerge", "vmerge"].iter().any(|a| d.attr(x, a).map_or(false, |v| !matches!(v, "0" | "1" | "false") || (a.ends_with("merge") && v == "1"))));
             if merged {
                 c.found(Finding::new("table-merged", Status::NeedsReview, None, self.at(d.ancestors(t).find(|&a| d.is(a, "p:graphicframe"))), &[]));
+                c.mark(t);
             }
         }
         deck.other_text |= d.find_all("p:graphicframe").into_iter().any(|g| !passed_over(d, g));
@@ -419,77 +561,57 @@ impl Slide<'_> {
     /// The text of one shape: contrast, size, links that show an address, and lists typed by hand.
     fn text(&self, look: &Look, sp: usize, behind: Option<Rgb>, deck: &mut Deck, c: &mut Collector) {
         let d = self.d;
-        let Some(body) = child(d, sp, "txbody") else { return };
-        let ph = d.find_in(sp, "p:ph").map(|p| d.attr(p, "type").unwrap_or("obj").to_string());
-        let scale = child(d, body, "bodypr").and_then(|b| child(d, b, "normautofit")).and_then(|f| d.attr(f, "fontscale")).and_then(|v| v.trim_end_matches('%').parse::<f64>().ok()).map_or(1.0, |v| if v > 1000.0 { v / 100_000.0 } else { v / 100.0 });
-        let paragraphs: Vec<usize> = d.element_children(body).filter(|&p| d.local(p) == Some("p")).collect();
-        let lines: Vec<Option<String>> = paragraphs.iter().map(|&p| Some(d.find_all_in(p, "a:t").into_iter().map(|t| d.text_raw(t)).collect::<String>())).collect();
-        lines.iter().for_each(|_| c.check("list-unmarked"));
-        for t in typed_lists(&lines) {
-            let status = if t.sure { Status::Fail } else { Status::NeedsReview };
-            c.found(Finding::new("list-unmarked", status, None, self.at(Some(sp)), &[("items", t.items.to_string()), ("marker", t.mark)]));
+        let paragraphs = paragraphs(d, sp);
+        let from = sources(d, look, sp);
+        paragraphs.iter().for_each(|_| c.check("list-unmarked"));
+        for t in typed_lists(d, &from, sp) {
+            let status = if t.iter().all(|(_, i)| matches!(i.marker, Marker::Bullet { sure: false })) { Status::NeedsReview } else { Status::Fail };
+            c.found(Finding::new("list-unmarked", status, None, self.at(Some(sp)), &[("items", t.len().to_string()), ("marker", t[0].1.mark.clone())]));
+            t.iter().for_each(|(p, _)| c.mark(*p));
         }
-
-        // Where the look of a level is set, nearest first: the shape's own list styles, its placeholder's on the layout and
-        // the master, the master's text styles, and the presentation's.
-        let mut sources: Vec<(&Dom, usize)> = Vec::new();
-        sources.extend(child(d, body, "lststyle").map(|l| (d, l)));
-        for (p, s) in look.placeholders(d, sp) {
-            sources.extend(child(p, s, "txbody").and_then(|b| child(p, b, "lststyle")).map(|l| (p, l)));
-        }
-        let own_sources = sources.len();
-        if let Some(m) = &look.master {
-            let list = match ph.as_deref() {
-                Some("title" | "ctrTitle") => "p:titlestyle",
-                Some("body" | "subTitle" | "obj") => "p:bodystyle",
-                _ => "p:otherstyle",
-            };
-            sources.extend(m.d.find(list).map(|l| (&m.d, l)));
-        }
-        if let Some(p) = &look.defaults {
-            sources.extend(p.d.find("p:defaulttextstyle").map(|l| (&p.d, l)));
-        }
+        let scale = shrunk(d, sp);
         let font = child(d, sp, "style").and_then(|s| child(d, s, "fontref")).and_then(|f| d.element_children(f).next());
 
         for &p in &paragraphs {
-            let ppr = child(d, p, "ppr");
-            let level = ppr.and_then(|x| d.attr(x, "lvl")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) + 1;
-            let mut looks: Vec<(&Dom, usize)> = ppr.and_then(|x| child(d, x, "defrpr")).map(|x| (d, x)).into_iter().collect();
-            let after_own = looks.len() + sources[..own_sources].iter().filter(|(q, l)| child(q, *l, &format!("lvl{level}ppr")).and_then(|x| child(q, x, "defrpr")).is_some()).count();
-            looks.extend(sources.iter().filter_map(|&(q, l)| child(q, l, &format!("lvl{level}ppr")).and_then(|x| child(q, x, "defrpr")).map(|x| (q, x))));
+            let name = format!("lvl{}ppr", level(d, p));
+            let own = child(d, p, "ppr").and_then(|x| child(d, x, "defrpr")).map(|x| (d, x));
+            let in_list = |&(q, l): &(_, usize)| child(q, l, &name).and_then(|x| child(q, x, "defrpr")).map(|x| (q, x));
+            let near: Vec<(&Dom, usize)> = own.into_iter().chain(from.lists[..from.own].iter().filter_map(in_list)).collect();
+            let far: Vec<(&Dom, usize)> = from.lists[from.own..].iter().filter_map(in_list).collect();
             for r in d.element_children(p).filter(|&r| d.local(r) == Some("r")) {
                 let text: String = d.find_all_in(r, "a:t").into_iter().map(|t| d.text_raw(t)).collect();
                 if text.trim().is_empty() {
                     continue;
                 }
                 let own = child(d, r, "rpr");
-                let link = own.and_then(|x| child(d, x, "hlinkclick")).is_some();
-                if link {
+                let link = own.and_then(|x| child(d, x, "hlinkclick"));
+                if link.is_some() {
                     c.check("link-address");
                     let (plain, lower) = (squash(&text), text.trim().to_lowercase());
                     if !plain.contains(' ') && ["http://", "https://", "ftp://", "www."].iter().any(|s| lower.starts_with(s)) {
                         c.found(Finding::new("link-address", Status::NeedsReview, None, self.at(Some(sp)), &[("text", short(&plain, 120))]));
+                        c.mark(r);
                     }
                 }
-                let attr = |name: &str| own.and_then(|x| d.attr(x, name)).or_else(|| looks.iter().find_map(|(q, x)| q.attr(*x, name))).map(str::to_string);
-                // With nothing said anywhere, PowerPoint uses 18 points.
-                let points = attr("sz").and_then(|v| v.parse::<f64>().ok()).map_or(18.0, |v| v / 100.0) * scale;
-                let raised = attr("baseline").and_then(|v| v.parse::<f64>().ok()).map_or(false, |v| v != 0.0);
+                let points = run_points(d, &from, p, r) * scale;
+                let raised = run_said(d, &from, p, r, "baseline").and_then(|v| v.parse::<f64>().ok()).map_or(false, |v| v != 0.0);
                 if !raised {
                     c.check("text-small");
                     if points < SMALL_POINTS - 0.01 {
                         let size = format!("{}", (points * 10.0 + 0.001).floor() / 10.0);
                         c.found_grouped(format!("pptx text-small {} {size}", self.number), Finding::new("text-small", Status::NeedsReview, None, self.at(Some(sp)), &[("size", size)]));
+                        c.mark(r);
                     }
                 }
 
                 let mine = own.map_or(Fill::Unset, |x| look.fill(d, d, x, None));
-                let from = |list: &[(&Dom, usize)]| list.iter().map(|(q, x)| look.fill(d, q, *x, None)).find(|f| *f != Fill::Unset);
+                let first = |list: &[(&Dom, usize)]| list.iter().map(|(q, x)| look.fill(d, q, *x, None)).find(|f| *f != Fill::Unset);
                 let front = match mine {
-                    Fill::Unset if link => look.colours.get(&look.theme_name(d, "hlink")).map_or(Fill::Unknown, |x| Fill::Colour(*x)),
-                    Fill::Unset => from(&looks[..after_own.min(looks.len())])
+                    // PowerPoint shows a link in the theme's colour, also when the text has one of its own.
+                    _ if link.map_or(false, |l| !link_keeps_colour(d, l)) => look.colours.get(&look.theme_name(d, "hlink")).map_or(Fill::Unknown, |x| Fill::Colour(*x)),
+                    Fill::Unset => first(&near)
                         .or_else(|| font.map(|f| look.colour(d, d, f, None).map_or(Fill::Unknown, Fill::Colour)))
-                        .or_else(|| from(&looks[after_own.min(looks.len())..]))
+                        .or_else(|| first(&far))
                         .or_else(|| look.colours.get(&look.theme_name(d, "tx1")).map(|x| Fill::Colour(*x)))
                         .unwrap_or(Fill::Unknown),
                     f => f,
@@ -499,12 +621,13 @@ impl Slide<'_> {
                     continue;
                 };
                 c.check("contrast-text");
-                let bold = matches!(attr("b").as_deref(), Some("1" | "true"));
+                let bold = matches!(run_said(d, &from, p, r, "b").as_deref(), Some("1" | "true"));
                 let res = text_contrast(fg, bg, points, if bold { Weight::Bold } else { Weight::Normal });
                 if res.status != Status::Pass {
                     let size = if res.large { "large" } else { "normal" };
                     let params = [("foreground", hex(fg)), ("background", hex(bg)), ("ratio", ratio_words(res.ratio)), ("minimum", minimum_words(res.minimum)), ("size", size.to_string())];
                     c.found_grouped(format!("pptx {} {} {} {size}", self.number, hex(fg), hex(bg)), Finding::new("contrast-text", res.status, res.variant, self.at(Some(sp)), &params));
+                    c.mark(r);
                 }
             }
         }

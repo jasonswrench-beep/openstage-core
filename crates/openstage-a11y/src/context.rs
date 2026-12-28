@@ -2,7 +2,7 @@
 //! description, or the first rows of the table (`specs/a11y/REPAIRS.md`, "Showing a finding").
 
 use crate::dom::{squash, Dom};
-use crate::ooxml::{check_pptx, heading_of, read_docx, rels_map, xml, WordFile};
+use crate::ooxml::{read_pptx, heading_of, read_docx, rels_map, xml, WordFile};
 use crate::paths::dir;
 use crate::report::{Collector, Finding, Input};
 use crate::text::short;
@@ -81,7 +81,7 @@ pub fn context(name: &str, bytes: &[u8], index: usize, options: &Options, load: 
         }
         Some("pptx") => {
             let mut c = Collector::new("pptx");
-            check_pptx(bytes, &mut c).map_err(Error::Damaged)?;
+            read_pptx(bytes, &mut c).map_err(Error::Damaged)?;
             let marks = c.marked().remove(&index).unwrap_or_default();
             let zip = Zip::open(bytes).map_err(Error::Damaged)?;
             Ok(slide(&zip, report.findings.get(index).ok_or_else(gone)?, &marks))
@@ -220,12 +220,14 @@ fn slide(zip: &Zip, f: &Finding, marks: &[usize]) -> Context {
             }
         }
     }
+    // The very lines the finding is about, when it says; else all those of the shape.
+    let exact: Vec<usize> = marks.iter().copied().filter(|&m| m < d.nodes.len() && matches!(d.name(m), Some("a:p" | "a:r"))).map(|m| if d.is(m, "a:p") { m } else { d.parent(m).unwrap_or(m) }).collect();
     let title: Vec<usize> = d.find_all("p:sp").into_iter().filter(|&s| d.find_in(s, "p:ph").map_or(false, |p| matches!(d.attr(p, "type"), Some("title" | "ctrTitle")))).collect();
     for p in d.find_all("a:p").into_iter().filter(|&p| !d.has_ancestor(p, "mc:fallback")) {
-        let text = short(&words(&d, p, "a:t"), LONGEST);
+        let text = short(&crate::slides::words(&d, p), LONGEST);
         if !text.is_empty() && out.lines.len() < 40 {
             let inside = |s: usize| d.ancestors(p).any(|a| a == s);
-            out.lines.push(Line { text, heading: title.iter().any(|&t| inside(t)).then_some(1), here: shape.map_or(false, inside) });
+            out.lines.push(Line { text, heading: title.iter().any(|&t| inside(t)).then_some(1), here: if exact.is_empty() { shape.map_or(false, inside) } else { exact.contains(&p) } });
         }
     }
     out

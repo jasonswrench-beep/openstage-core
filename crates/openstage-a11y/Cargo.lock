@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "openstage-a11y"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "serde",
