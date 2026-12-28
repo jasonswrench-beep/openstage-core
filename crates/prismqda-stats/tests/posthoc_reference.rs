@@ -7,15 +7,21 @@
 
 use prismqda_stats::anova::{compare_pairs, one_way, PostHoc};
 use prismqda_stats::correlation::{kendall, spearman};
+use prismqda_stats::dist::norm_cdf;
 use prismqda_stats::noncentral::{noncentral_t_interval, t_cdf_noncentral};
 use prismqda_stats::normality::shapiro_wilk;
-use prismqda_stats::studentized::{ptukey, qtukey, qtukey_like_r};
+use prismqda_stats::studentized::{ptukey, qtukey};
 use prismqda_stats::ttest::{independent, one_sample, paired};
 use serde_json::Value;
 
 fn load() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/posthoc_reference.json");
-    serde_json::from_str(&std::fs::read_to_string(path).expect("run make_posthoc_reference.R to create the reference file")).unwrap()
+    read("posthoc")
+}
+
+fn read(name: &str) -> Value {
+    let path = format!("{}/tests/reference/{name}_reference.json", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("run make_{name}_reference.R to create the reference file: {e}"));
+    serde_json::from_str(&text).unwrap()
 }
 
 fn floats(v: &Value) -> Vec<f64> {
@@ -37,10 +43,23 @@ fn relative(got: f64, want: f64) -> f64 {
     (got - want).abs() / want.abs().max(1e-300)
 }
 
-/// Two p-values of the studentized range agree within 1e-8 of the value plus 1e-12 absolute: the tail is found as 1 - P
-/// with P close to 1, so it cannot be more accurate than about 1e-15 in absolute terms, which is true of R as well.
-fn tail_close(what: &str, got: f64, want: f64) {
-    assert!((got - want).abs() <= 1e-12 + 1e-8 * want.abs(), "{what}: PrismQDA {got:e}, R {want:e}");
+/// How closely R's `ptukey` is right, against the definition: about 1e-8, but less with few degrees of freedom, and over
+/// 25,000, which it takes as infinite. The crate's own answers are held to the definition, far more closely, below.
+fn r_is_right_to(df: f64) -> f64 {
+    if df < 5.0 || df > 25_000.0 {
+        3e-4
+    } else if df < 10.0 {
+        1e-5
+    } else if df < 20.0 {
+        1e-7
+    } else {
+        1e-8
+    }
+}
+
+/// A p-value of Tukey's test or Games-Howell against R's, as closely as R's is right with these degrees of freedom.
+fn tail_close(what: &str, df: f64, got: f64, want: f64) {
+    assert!((got - want).abs() <= r_is_right_to(df), "{what}: PrismQDA {got:e}, R {want:e}");
 }
 
 /// The worst relative error over the cases, which must be within `tol`.
@@ -58,16 +77,30 @@ fn within(name: &str, tol: f64, cases: impl Iterator<Item = (String, f64, f64)>)
     assert!(worst <= tol, "{name}: the worst relative error is {worst:e} (tolerance {tol:e}) at {at}");
 }
 
+/// The answers that count: the studentized range from its definition, by R's `integrate` (make_studentized_reference.R).
+#[test]
+fn the_studentized_range_matches_its_definition() {
+    let d = read("studentized");
+    let p = rows(&d["p"]);
+    assert_eq!(p.len(), 120);
+    for r in p {
+        let got = ptukey(r[0], r[1], r[2]);
+        assert!((got - r[3]).abs() < 1e-11, "q={} k={} df={}: {got:e} against {:e}", r[0], r[1], r[2], r[3]);
+    }
+    within("qtukey", 1e-10, rows(&d["quantile"]).into_iter().map(|r| (format!("p={} k={} df={}", r[0], r[1], r[2]), qtukey(r[0], r[1], r[2]), r[3])));
+}
+
 #[test]
 fn the_studentized_range_matches_r() {
     let d = load();
-    within("ptukey", 1e-9, rows(&d["ptukey"]).into_iter().map(|r| (format!("q={} k={} df={}", r[0], r[1], r[2]), ptukey(r[0], r[1], r[2]), r[3])));
-    // R's qtukey stops at about 1e-4 in q, so PrismQDA's loop of the same kind matches R's answer, and the full-accuracy
-    // solution matches the root of R's own ptukey.
-    within("qtukey, R's loop", 1e-9, rows(&d["qtukey"]).into_iter().map(|r| (format!("p={} k={} df={}", r[0], r[1], r[2]), qtukey_like_r(r[0], r[1], r[2]), r[3])));
-    within("qtukey, solved", 1e-9, rows(&d["qtukey"]).into_iter().map(|r| (format!("p={} k={} df={}", r[0], r[1], r[2]), qtukey(r[0], r[1], r[2]), r[4])));
-    // Against R's own qtukey the difference is its stopping rule: well under 1e-3 of the value.
-    within("qtukey against R's printed value", 2e-4, rows(&d["qtukey"]).into_iter().map(|r| (format!("p={} k={} df={}", r[0], r[1], r[2]), qtukey(r[0], r[1], r[2]), r[3])));
+    for r in rows(&d["ptukey"]) {
+        let got = ptukey(r[0], r[1], r[2]);
+        assert!((got - r[3]).abs() < r_is_right_to(r[2]), "q={} k={} df={}: {got:e} against R's {:e}", r[0], r[1], r[2], r[3]);
+    }
+    let quantiles = || rows(&d["qtukey"]).into_iter().filter(|r| r[2] >= 8.0).map(|r| (format!("p={} k={} df={}", r[0], r[1], r[2]), qtukey(r[0], r[1], r[2]), r));
+    // The fifth column is the root of R's `ptukey`; the fourth is R's `qtukey`, which stops at about 1e-4 in q.
+    within("qtukey, solved", 5e-8, quantiles().map(|(at, got, r)| (at, got, r[4])));
+    within("qtukey against R's printed value", 2e-4, quantiles().map(|(at, got, r)| (at, got, r[3])));
 }
 
 #[test]
@@ -90,13 +123,16 @@ fn tukey_games_howell_and_scheffe_match_r() {
             assert!((tukey[i].difference + diff).abs() < 1e-12, "{at}: difference");
             let tk = floats(&e["tukey"]);
             // [lwr, upr, p adj] as R printed them (4 digits of the quantile), then the full-accuracy interval.
-            tail_close(&format!("{at} Tukey p"), tukey[i].p_adjusted, tk[2]);
-            within(&format!("{at} Tukey interval (full accuracy)"), 1e-8, [(at.clone(), -tukey[i].ci.1, tk[3]), (at.clone(), -tukey[i].ci.0, tk[4])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
+            tail_close(&format!("{at} Tukey p"), tukey[i].df, tukey[i].p_adjusted, tk[2]);
+            within(&format!("{at} Tukey interval (full accuracy)"), 5e-8, [(at.clone(), -tukey[i].ci.1, tk[3]), (at.clone(), -tukey[i].ci.0, tk[4])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
             // Against R's printed interval the difference is R's 1e-4 stopping rule.
             assert!((-tukey[i].ci.1 - tk[0]).abs() < 2e-3 * (1.0 + tk[0].abs()), "{at}: Tukey lower limit {} against R's {}", -tukey[i].ci.1, tk[0]);
             let g = floats(&e["games_howell"]);
-            within(&format!("{at} Games-Howell"), 1e-8, [(format!("{at} t"), -gh[i].t, g[0]), (format!("{at} df"), gh[i].df, g[1]), (format!("{at} lo"), -gh[i].ci.1, g[3]), (format!("{at} hi"), -gh[i].ci.0, g[4])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
-            tail_close(&format!("{at} Games-Howell p"), gh[i].p_adjusted, g[2]);
+            within(&format!("{at} Games-Howell t and df"), 1e-9, [(format!("{at} t"), -gh[i].t, g[0]), (format!("{at} df"), gh[i].df, g[1])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
+            // The limits are as close as R's quantile, which has the same trouble with few degrees of freedom.
+            let limits = if gh[i].df < 10.0 { 1e-5 } else { 5e-8 };
+            within(&format!("{at} Games-Howell interval"), limits, [(format!("{at} lo"), -gh[i].ci.1, g[3]), (format!("{at} hi"), -gh[i].ci.0, g[4])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
+            tail_close(&format!("{at} Games-Howell p"), gh[i].df, gh[i].p_adjusted, g[2]);
             let s = floats(&e["scheffe"]);
             within(&format!("{at} Scheffe"), 1e-9, [(format!("{at} F"), sc[i].t * sc[i].t / (groups.len() as f64 - 1.0), s[0]), (format!("{at} p"), sc[i].p_adjusted, s[1]), (format!("{at} lo"), -sc[i].ci.1, s[2]), (format!("{at} hi"), -sc[i].ci.0, s[3])].into_iter().chain(std::iter::repeat_with(|| (at.clone(), 1.0, 1.0)).take(5)));
             seen += 1;
@@ -147,6 +183,16 @@ fn exact_spearman_and_kendall_match_r() {
         }
     }
     assert!(spearman_exact >= 10);
+    // Orders of 1 to n against 1 to n, with R's `cor.test(..., exact = TRUE)`: both tails of the series.
+    for (y, rho, p) in [
+        (vec![9.0, 10.0, 7.0, 8.0, 4.0, 6.0, 5.0, 2.0, 3.0, 1.0], -0.927272727272727, 0.000130162394465273),
+        (vec![5.0, 3.0, 8.0, 1.0, 10.0, 2.0, 9.0, 4.0, 7.0, 6.0], 0.2, 0.583540584566421),
+        (vec![12.0, 3.0, 9.0, 10.0, 4.0, 8.0, 11.0, 1.0, 6.0, 2.0, 7.0, 5.0], -0.405594405594406, 0.192612183946047),
+    ] {
+        let x: Vec<f64> = (1..=y.len()).map(|i| i as f64).collect();
+        let got = spearman(&x, &y, 0.95).unwrap();
+        assert!((got.r - rho).abs() < 1e-12 && relative(got.p, p) < 1e-10, "rho {rho}: {} and p {:e} against R's {p:e}", got.r, got.p);
+    }
     // With ties the t approximation is used, as R does.
     let tied = spearman(&[1.0, 2.0, 2.0, 4.0, 5.0], &[2.0, 1.0, 3.0, 5.0, 4.0], 0.95).unwrap();
     assert!(!tied.exact && !tied.edgeworth && tied.statistic.is_some());
@@ -155,14 +201,37 @@ fn exact_spearman_and_kendall_match_r() {
 #[test]
 fn the_noncentral_t_matches_r() {
     let d = load();
-    within("pt(q, df, ncp)", 1e-8, rows(&d["pnt"]).into_iter().filter(|r| r[3] > 1e-6 && r[3] < 1.0 - 1e-6).map(|r| (format!("q={} df={} ncp={}", r[0], r[1], r[2]), t_cdf_noncentral(r[0], r[1], r[2]), r[3])));
-    // Near 0 and 1 it is compared by absolute error: the series stops at an error of 1e-12 (R's own limit), and R warns that
-    // it has lost its precision there.
+    within("pt(q, df, ncp)", 1e-8, rows(&d["pnt"]).into_iter().filter(|r| r[3] > 1e-4 && r[3] < 1.0 - 1e-4).map(|r| (format!("q={} df={} ncp={}", r[0], r[1], r[2]), t_cdf_noncentral(r[0], r[1], r[2]), r[3])));
+    // Near 0 and 1 it is compared by absolute error, because R's own is up to about 1e-12 there: against the definition, its
+    // pt(-4, 200, 0.8) is right to 6 digits and this crate's to 14 (the next test).
     for r in rows(&d["pnt"]) {
         let got = t_cdf_noncentral(r[0], r[1], r[2]);
         assert!((got - r[3]).abs() < 1e-11, "q={} df={} ncp={}: {got:e} against {:e}", r[0], r[1], r[2], r[3]);
     }
     assert!(noncentral_t_interval(f64::NAN, 5.0, 0.95).is_none());
+}
+
+/// Far out, with many degrees of freedom, R's `pt` runs out of terms: it gives 0.99999999999918 here and warns that it may
+/// not be exact. These values are from R's `integrate` on the definition instead (make_noncentral_reference.R).
+#[test]
+fn the_noncentral_t_holds_where_the_series_does_not() {
+    for (t, df, ncp, want) in [
+        (40.0, 100000.0, 36.0, 0.999966117523721),
+        (30.0, 5000.0, 28.0, 0.972210691804833),
+        (-1.0, 20.0, 3.0, 4.061502127026288e-05),
+        (45.0, 60.0, 38.0, 0.9493446034928564),
+        (-4.0, 200.0, 0.8, 1.279758499618592e-06),
+    ] {
+        let got = t_cdf_noncentral(t, df, ncp);
+        assert!(relative(got, want) < 1e-11, "t={t} df={df} ncp={ncp}: {got:e} against {want:e}");
+    }
+    assert_eq!((t_cdf_noncentral(f64::INFINITY, 5.0, 2.0), t_cdf_noncentral(f64::NEG_INFINITY, 5.0, 2.0)), (1.0, 0.0));
+    for df in [1e8, 0.99e12, 1.01e12, 1e300] {
+        assert!((t_cdf_noncentral(3.0, df, 2.0) - norm_cdf(1.0)).abs() < 1e-7, "df={df}");
+    }
+    let (below, above) = (t_cdf_noncentral(3.0, 0.99e12, 2.0), t_cdf_noncentral(3.0, 1.01e12, 2.0));
+    assert!((below - above).abs() < 1e-10, "{below} against {above}");
+    assert!(t_cdf_noncentral(1.0, 0.0, 2.0).is_nan() && t_cdf_noncentral(1.0, 5.0, f64::NAN).is_nan());
 }
 
 #[test]
