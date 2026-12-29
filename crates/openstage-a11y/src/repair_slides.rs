@@ -8,7 +8,8 @@ use crate::package::{part, Outcome, Package};
 use crate::paths::dir;
 use crate::repair::{decorate, known_language, language, matched, offer_each, readable, rgb, width, Ask, Offer, Repairs, Tier};
 use crate::report::{Collector, Finding, Input, Report};
-use crate::slides::{child, level, link_keeps_colour, meets, paragraphs, placed, rels_of, run_points, run_said, shrunk, sources, stand, title, title_boxes, typed_lists, words, Look, Rect};
+use crate::outline::Item;
+use crate::slides::{box_lines, box_lists, child, level, link_keeps_colour, meets, orders, paragraphs, Order, placed, rels_of, run_points, run_said, shrunk, sources, stand, title, title_boxes, typed_lists, words, Look};
 use crate::text::{marker, other_language, short, tag_for, Marker, SMALL_POINTS};
 use crate::tree::{escape, Tree};
 use crate::{check_bytes, Error, Options};
@@ -54,8 +55,10 @@ pub(crate) struct Deck<'a> {
     nodes: BTreeMap<usize, Vec<usize>>,
     name: String,
     lang: Option<String>,
-    /// The title suggested for a slide that has none, or the one of another, by the slide's number.
+    /// The title suggested for a slide that has none, by the slide's number.
     titles: BTreeMap<u32, String>,
+    /// The items of lists made of separate boxes, by their slide and paragraph.
+    boxes: BTreeMap<(u32, usize), Item>,
 }
 
 /// The first element of a name in a list of places, nearest first.
@@ -144,13 +147,6 @@ fn counted(shape: &str) -> Option<String> {
     Some(format!("{kind}{around}"))
 }
 
-/// A title no other slide has: the words, or the words and the first number that is free.
-fn fresh(base: &str, used: &mut BTreeSet<String>) -> String {
-    let new = (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} ({n})") }).find(|t| !used.contains(&t.to_lowercase())).expect("there is always another number");
-    used.insert(new.to_lowercase());
-    new
-}
-
 impl<'a> Deck<'a> {
     pub(crate) fn open(name: &str, bytes: &'a [u8], options: &Options) -> Result<Deck<'a>, Error> {
         // The plain check says why, when the file cannot be read.
@@ -173,8 +169,12 @@ impl<'a> Deck<'a> {
         let size = pres.all("p:sldSz").first().and_then(|&s| Some((pres.attr(s, "cx")?.parse().ok()?, pres.attr(s, "cy")?.parse().ok()?))).unwrap_or((10.0 * INCH, 7.5 * INCH));
         let lang = pres.all("a:defRPr").into_iter().find_map(|r| pres.attr(r, "lang"));
         let lang = lang.or_else(|| pages.iter().find_map(|p| p.d.elements().into_iter().find_map(|e| p.d.attr(e, "lang").map(str::to_string)))).filter(|l| lang_tag_ok(l));
-        let mut deck = Deck { pack, main: file.main, pages, size, report, nodes, name, lang, titles: BTreeMap::new() };
+        let mut deck = Deck { pack, main: file.main, pages, size, report, nodes, name, lang, titles: BTreeMap::new(), boxes: BTreeMap::new() };
         deck.titles = deck.suggested_titles();
+        if deck.report.findings.iter().any(|f| f.rule == "list-unmarked" && f.variant.as_deref() == Some("boxes")) {
+            let lines: Vec<_> = deck.pages.iter().flat_map(|p| box_lines(&p.d, &deck.look(p), p.number, &p.path)).collect();
+            deck.boxes = box_lists(&lines).into_iter().flatten().map(|(i, item)| ((lines[i].slide, lines[i].p), item)).collect();
+        }
         Ok(deck)
     }
 
@@ -269,23 +269,26 @@ impl<'a> Deck<'a> {
         Some((sp, taken))
     }
 
-    /// A title of its own for each slide that has none and whose top line looks like one, and for each that has another
-    /// slide's.
+    /// The line that looks like a title, for each slide that has none.
     fn suggested_titles(&self) -> BTreeMap<u32, String> {
-        let mut used: BTreeSet<String> = self.pages.iter().filter_map(|p| title(&p.d)).map(|t| t.to_lowercase()).collect();
-        let mut out = BTreeMap::new();
-        for f in &self.report.findings {
-            let Some(page) = self.page(f) else { continue };
-            let base = match f.rule.as_str() {
-                "slide-title" => self.title_line(page, &self.look(page)).map(|sp| words(&page.d, sp)),
-                "slide-title-same" => title(&page.d),
-                _ => None,
-            };
-            if let Some(base) = base {
-                out.insert(page.number, fresh(&base, &mut used));
-            }
+        let bare = self.report.findings.iter().filter(|f| f.rule == "slide-title").filter_map(|f| self.page(f));
+        bare.filter_map(|p| Some((p.number, words(&p.d, self.title_line(p, &self.look(p))?)))).collect()
+    }
+
+    /// Whether another slide has these words as its title, or is offered them.
+    fn elsewhere(&self, wanted: &str, slide: u32) -> bool {
+        let wanted = wanted.to_lowercase();
+        self.pages.iter().filter(|p| p.number != slide).any(|p| title(&p.d).as_ref().or(self.titles.get(&p.number)).map_or(false, |t| t.to_lowercase() == wanted))
+    }
+
+    /// The slides with this title, in words: "3, 5 and 9".
+    fn same_title(&self, wanted: &str) -> String {
+        let wanted = wanted.to_lowercase();
+        let all: Vec<String> = self.pages.iter().filter(|p| title(&p.d).map_or(false, |t| t.to_lowercase() == wanted)).map(|p| p.number.to_string()).collect();
+        match all.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => all.concat(),
         }
-        out
     }
 
     // ---- the offers ----
@@ -327,7 +330,12 @@ impl<'a> Deck<'a> {
                 o.suggestion = page.and_then(|p| self.titles.get(&p.number).cloned());
                 o.after = o.suggestion.clone();
                 o.action = if o.suggestion.is_some() {
-                    "Make the line at the top of the slide its title. It keeps its place and its look."
+                    let same = o.suggestion.as_ref().map_or(false, |t| self.elsewhere(t, page.map_or(0, |p| p.number)));
+                    if same {
+                        "Make the line at the top of the slide its title. It keeps its place and its look. Another slide has the same line, so you may want to add what is new on this one."
+                    } else {
+                        "Make the line at the top of the slide its title. It keeps its place and its look."
+                    }
                 } else {
                     o.tier = Tier::Manual;
                     match page.and_then(|p| self.empty_title(p, &self.look(p))) {
@@ -340,9 +348,29 @@ impl<'a> Deck<'a> {
             "slide-title-same" => {
                 o.ask = Ask::Text;
                 o.before = get("title");
-                o.suggestion = page.and_then(|p| self.titles.get(&p.number).cloned());
-                o.after = o.suggestion.clone();
-                o.action = "Give the slide a title of its own. Words that say what is new on it are better than a number.".into();
+                // What is new on the slide is for the author to say. A number would be shown on it and say nothing.
+                o.tier = Tier::Manual;
+                o.action = format!("Slides {} have this title. Type one that says what is new on this slide, or leave it as it is.", self.same_title(&o.before));
+            }
+            "slide-order" => {
+                let order = page.and_then(|p| self.order(p, f));
+                let Some(order) = order.filter(|o| o.safe) else {
+                    o.tier = Tier::ByHand;
+                    o.action = "Things on this slide lie over each other, so a new order could hide one of them. Put them in order in PowerPoint's Selection Pane, which lists what is read first at the bottom.".into();
+                    return;
+                };
+                if f.variant.is_none() {
+                    // Nothing on the slide looks different, and a title comes first.
+                    o.tier = Tier::Automatic;
+                    o.before = format!("Read after: {}", get("after"));
+                    o.after = Some(format!("Read first: {}", get("text")));
+                    o.action = "Have the title read first. Nothing on the slide moves or looks different.".into();
+                } else {
+                    let said = |n: usize| page.map(|p| short(&words(&p.d, n), 60)).filter(|w| !w.is_empty()).unwrap_or_else(|| "a picture, a table or a drawing".into());
+                    o.before = order.moves.iter().take(6).map(|m| format!("{}: read after {}", said(m.0), said(m.1))).collect::<Vec<_>>().join("\n");
+                    o.after = Some("Each is read before what stands under it.".into());
+                    o.action = "Have these read from the top down, as they stand on the slide. Nothing on it moves or looks different.".into();
+                }
             }
             "slide-transition" => {
                 o.action = if f.variant.as_deref() == Some("timed") { "Take off the slide's timing and its transition, so that it waits for the person showing it." } else { "Take off the slide's transition." }.into();
@@ -357,7 +385,19 @@ impl<'a> Deck<'a> {
                 o.ask = Ask::Color;
                 o.before = format!("{} on {}", get("foreground"), get("background"));
                 if let (Some(fg), Some(bg), Ok(min)) = (rgb(&get("foreground")), rgb(&get("background")), get("minimum").parse()) {
-                    let new = hex(readable(fg, bg, min));
+                    // Over a picture, the new colour is read on its darkest and on its lightest part.
+                    let new = match rgb(&get("other")) {
+                        Some(other) => match readable_on(fg, &[bg, other], min) {
+                            Some(new) => new,
+                            None => {
+                                o.tier = Tier::ByHand;
+                                o.action = "The picture behind this text is light in some places and dark in others, so no one colour can be read on all of it. Put a plain box behind the text, or move it off the picture.".into();
+                                return;
+                            }
+                        },
+                        None => readable(fg, bg, min),
+                    };
+                    let new = hex(new);
                     o.after = Some(format!("{new} on {}", get("background")));
                     o.suggestion = Some(new);
                 }
@@ -419,9 +459,18 @@ impl<'a> Deck<'a> {
         Some(d.element_children(row).filter(|&x| d.local(x) == Some("tc")).collect())
     }
 
+    fn order(&self, page: &Page, f: &Finding) -> Option<Order> {
+        let (title, other) = orders(&page.d, &self.look(page), None);
+        if f.variant.is_none() { title } else { other }
+    }
+
     /// The list a finding is about, by its lines.
-    fn list(&self, page: &Page, lines: &[usize]) -> Vec<(usize, crate::outline::Item)> {
+    fn list(&self, page: &Page, lines: &[usize]) -> Vec<(usize, Item)> {
         let d = &page.d;
+        let apart: Vec<_> = lines.iter().filter_map(|&p| self.boxes.get(&(page.number, p)).map(|i| (p, i.clone()))).collect();
+        if !apart.is_empty() {
+            return apart;
+        }
         let Some(sp) = lines.first().and_then(|&p| d.ancestors(p).find(|&a| d.is(a, "p:sp"))) else { return Vec::new() };
         let look = self.look(page);
         let from = sources(d, &look, sp);
@@ -467,6 +516,20 @@ impl<'a> Deck<'a> {
                     self.retitle(&path, sp, &old, &t)?;
                 }
             }
+            "slide-order" => {
+                let page = &self.pages[at.ok_or(gone)?];
+                let order = self.order(page, &f).ok_or(gone)?;
+                if !order.safe {
+                    return Err("Something on the slide would be hidden; put it in order in PowerPoint.".into());
+                }
+                let moves: Vec<(usize, usize)> = order.moves.iter().map(|m| (page.same[&m.0], page.same[&m.1])).collect();
+                let t = self.tree(&path)?;
+                for (n, next) in moves {
+                    if t.here(n) && t.here(next) {
+                        t.move_before(n, next);
+                    }
+                }
+            }
             "slide-transition" => {
                 let t = self.tree(&path)?;
                 for x in t.all("p:transition") {
@@ -494,7 +557,7 @@ impl<'a> Deck<'a> {
                 let get = |k: &str| f.params.get(k).cloned().unwrap_or_default();
                 let new = rgb(&text()?).ok_or("A colour is written as #RRGGBB.")?;
                 let bg = rgb(&get("background")).ok_or(gone)?;
-                if ratio(new, bg) < get("minimum").parse().unwrap_or(4.5) {
+                if [Some(bg), rgb(&get("other"))].into_iter().flatten().any(|b| ratio(new, b) < get("minimum").parse().unwrap_or(4.5)) {
                     return Err(format!("{} on {} is still too close to read easily.", hex(new), hex(bg)));
                 }
                 let page = &self.pages[at.ok_or(gone)?];
@@ -603,15 +666,19 @@ impl<'a> Deck<'a> {
         let page = &self.pages[k];
         let look = self.look(page);
         let path = page.path.clone();
-        let empty = self.empty_title(page, &look).map(|(sp, taken)| (page.same[&sp], taken));
+        let empty = self.empty_title(page, &look).map(|(sp, taken)| (page.same[&sp], taken, self.read_first(page, sp)));
         if let Some(sp) = self.title_line(page, &look) {
             let old = words(&page.d, sp);
             self.make_title(k, sp)?;
             let sp = self.pages[k].same[&sp];
             return self.retitle(&path, sp, &old, words_for_it);
         }
-        if let Some((sp, false)) = empty {
-            return self.retitle(&path, sp, "", words_for_it);
+        if let Some((sp, false, before)) = empty {
+            self.retitle(&path, sp, "", words_for_it)?;
+            if let Some(x) = before {
+                self.tree(&path)?.move_before(sp, x);
+            }
+            return Ok(());
         }
         // Above the slide, where PowerPoint puts a title that is not shown. It is read first.
         let colour = hex(look.plain_text(&page.d));
@@ -626,17 +693,21 @@ impl<'a> Deck<'a> {
             escape(words_for_it, false)
         );
         let tree = t.all("p:spTree").first().copied().ok_or("The slide is written in an unusual way.")?;
-        if let Some((sp, _)) = empty {
+        let first = t.kids(tree).find(|&x| !matches!(t.name(x), "p:nvGrpSpPr" | "p:grpSpPr"));
+        if let Some((sp, ..)) = empty {
             // The empty title box is over something else on the slide, so it is moved out of sight.
             let pr = t.child(sp, "p:spPr").ok_or("The title box is written in an unusual way.")?;
             put(t, pr, "a:xfrm", &place, &["a:xfrm"]);
             let old = t.child(sp, "p:txBody").ok_or("The title box is written in an unusual way.")?;
             t.insert(sp, Some(old), &format!("<p:txBody>{body}</p:txBody>"));
             t.remove(old);
+            // Out there it is over nothing.
+            if let Some(x) = first.filter(|&x| x != sp) {
+                t.move_before(sp, x);
+            }
             return Ok(());
         }
         let id = t.within(0).into_iter().filter(|&x| t.name(x) == "p:cNvPr").filter_map(|x| t.attr(x, "id")?.parse::<u32>().ok()).max().map_or(2, |m| m + 1);
-        let first = t.kids(tree).find(|&x| !matches!(t.name(x), "p:nvGrpSpPr" | "p:grpSpPr"));
         let ns = if t.attr(t.root(), "xmlns:a").is_some() { "" } else { " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"" };
         t.insert(
             tree,
@@ -646,17 +717,19 @@ impl<'a> Deck<'a> {
         Ok(())
     }
 
+    /// What a new title is to be put before so that it is read first, when that hides nothing.
+    fn read_first(&self, page: &Page, sp: usize) -> Option<usize> {
+        let order = orders(&page.d, &self.look(page), Some(sp)).0.filter(|o| o.safe)?;
+        Some(page.same[&order.moves[0].1])
+    }
+
     /// Makes a text box the slide's title. What it does not say about its look, and the title box of the layout would, is
     /// written on it as it is now.
     fn make_title(&mut self, k: usize, sp: usize) -> Outcome<()> {
         let page = &self.pages[k];
         let (d, path) = (&page.d, page.path.clone());
         let places = self.title_places(page);
-        // Read first, when nothing that is drawn under it would then cover it.
-        let mine = placed(d, sp).unwrap_or([0.0; 4]);
-        let before: Vec<usize> = d.element_children(d.parent(sp).unwrap_or(0)).take_while(|&x| x != sp).filter(|&x| !matches!(d.local(x), Some("nvgrpsppr" | "grpsppr"))).collect();
-        let place = |x: usize| -> Option<Rect> { placed(d, x) };
-        let to_front = before.iter().all(|&x| place(x).map_or(title_boxes(d).contains(&x), |r| !meets(r, mine))).then(|| before.first().map(|x| page.same[x])).flatten();
+        let front = self.read_first(page, sp);
         let levels: BTreeSet<u32> = paragraphs(d, sp).into_iter().map(|p| level(d, p)).collect();
         let empty: Vec<usize> = title_boxes(d).into_iter().map(|s| page.same[&s]).collect();
         let sp = page.same[&sp];
@@ -755,7 +828,7 @@ impl<'a> Deck<'a> {
         let nv = t.ensure(about, "p:nvPr", &["p:cNvPr", "p:cNvSpPr", "p:nvPr"]);
         let first = t.kids(nv).next();
         t.insert(nv, first, "<p:ph type=\"title\"/>");
-        if let Some(x) = to_front.and_then(|_| t.kids(t.parent(sp)?).find(|&x| !matches!(t.name(x), "p:nvGrpSpPr" | "p:grpSpPr"))).filter(|&x| x != sp) {
+        if let Some(x) = front.filter(|&x| t.here(x)) {
             t.move_before(sp, x);
         }
         *self.tree(&path)? = t;
@@ -812,67 +885,74 @@ impl<'a> Deck<'a> {
         let (d, path) = (&page.d, page.path.clone());
         let items = self.list(page, self.marked(finding));
         let changed = "The lines no longer start with typed marks.";
-        let sp = items.first().and_then(|i| d.ancestors(i.0).find(|&a| d.is(a, "p:sp"))).ok_or(changed)?;
-        let look = self.look(page);
-        let from = sources(d, &look, sp);
-        let t = &self.pack.parts[&path];
-        let order = paragraphs(d, sp);
-        let spot = |p: usize| order.iter().position(|&x| x == p).unwrap_or(0);
-        // The level of an outline is the paragraph's own, when the box looks the same at all of them.
-        let base = level(d, items[0].0);
-        let deepest = items.iter().map(|i| i.1.level as u32).max().unwrap_or(0) + base;
-        let flat = items.iter().all(|i| level(d, i.0) == base) && deepest <= 9 && (base + 1..=deepest).all(|l| from.alike(base, l));
-
-        let mut wide: BTreeMap<usize, i64> = BTreeMap::new();
-        for (p, i) in &items {
-            let points = d.element_children(*p).find(|&r| d.is(r, "a:r")).map_or(18.0, |r| run_points(d, &from, *p, r));
-            let w = wide.entry(i.run).or_insert(if matches!(i.marker, Marker::Bullet { .. }) { 285_750 } else { 342_900 });
-            *w = (*w).max(width(&i.mark, (points * 2.0) as u32) as i64 * 635);
+        if items.is_empty() {
+            return Err(changed.into());
         }
+        let holder = |p: usize| d.ancestors(p).find(|&a| d.is(a, "p:sp"));
+        let look = self.look(page);
+        let t = &self.pack.parts[&path];
         let mut plans: Vec<Plan> = Vec::new();
-        // The line before: its place, its kind and level, its number, and where its count starts.
-        let mut last: Option<(usize, String, usize, u32, u32)> = None;
-        for (p, i) in &items {
-            let node = page.same[p];
-            let text: String = atoms(t, node).into_iter().map(|a| a.1).collect();
-            let rest = text.trim_start();
-            let before = text.chars().count() - rest.chars().count();
-            if !matches!(i.marker, Marker::Bullet { .. }) && !rest.starts_with(&i.mark) {
-                return Err(changed.into());
+        // The lines of one box, or a box for each line.
+        for items in items.chunk_by(|a, b| holder(a.0) == holder(b.0)) {
+            let sp = holder(items[0].0).ok_or(changed)?;
+            let from = sources(d, &look, sp);
+            let order = paragraphs(d, sp);
+            let spot = |p: usize| order.iter().position(|&x| x == p).unwrap_or(0);
+            // The level of an outline is the paragraph's own, when the box looks the same at all of them.
+            let base = level(d, items[0].0);
+            let deepest = items.iter().map(|i| i.1.level as u32).max().unwrap_or(0) + base;
+            let flat = items.len() > 1 && items.iter().all(|i| level(d, i.0) == base) && deepest <= 9 && (base + 1..=deepest).all(|l| from.alike(base, l));
+
+            let mut wide: BTreeMap<usize, i64> = BTreeMap::new();
+            for (p, i) in items {
+                let points = d.element_children(*p).find(|&r| d.is(r, "a:r")).map_or(18.0, |r| run_points(d, &from, *p, r));
+                let w = wide.entry(i.run).or_insert(if matches!(i.marker, Marker::Bullet { .. }) { 285_750 } else { 342_900 });
+                *w = (*w).max(width(&i.mark, (points * 2.0) as u32) as i64 * 635);
             }
-            let after: String = rest.chars().skip(i.mark.chars().count()).collect();
-            let take = text.chars().count() - after.trim_start().chars().count();
-            let (left, first) = stand(d, &from, *p);
-            let set_in: i64 = text.chars().take(before).map(|c| if c == '\t' { 914_400 } else { 50_800 }).sum();
-            let deeper = (flat && i.level > 0).then_some(base as usize - 1 + i.level);
-            let stands = if first < 0 && set_in == 0 {
-                // A level's own places are another's.
-                deeper.map(|_| (left, first))
-            } else {
-                let w = wide[&i.run];
-                Some(((left + first + set_in).max(0) + w, -w))
-            };
-            let bullet = match &i.marker {
-                Marker::Bullet { sure } => {
-                    last = None;
-                    format!("<a:buFont typeface=\"Arial\"/><a:buChar char=\"{}\"/>", if *sure { escape(&i.mark, true) } else { "•".into() })
+            // The line before: its place, its kind and level, its number, and where its count starts.
+            let mut last: Option<(usize, String, usize, u32, u32)> = None;
+            for (p, i) in items {
+                let node = page.same[p];
+                let text: String = atoms(t, node).into_iter().map(|a| a.1).collect();
+                let rest = text.trim_start();
+                let before = text.chars().count() - rest.chars().count();
+                if !matches!(i.marker, Marker::Bullet { .. }) && !rest.starts_with(&i.mark) {
+                    return Err(changed.into());
                 }
-                Marker::Count { value, shape } => {
-                    if *value == 0 {
-                        return Err("PowerPoint's own numbers start at 1, and this list has a 0; make it a list in PowerPoint.".into());
+                let after: String = rest.chars().skip(i.mark.chars().count()).collect();
+                let take = text.chars().count() - after.trim_start().chars().count();
+                let (left, first) = stand(d, &from, *p);
+                let set_in: i64 = text.chars().take(before).map(|c| if c == '\t' { 914_400 } else { 50_800 }).sum();
+                let deeper = (flat && i.level > 0).then_some(base as usize - 1 + i.level);
+                let stands = if first < 0 && set_in == 0 {
+                    // A level's own places are another's.
+                    deeper.map(|_| (left, first))
+                } else {
+                    let w = wide[&i.run];
+                    Some(((left + first + set_in).max(0) + w, -w))
+                };
+                let bullet = match &i.marker {
+                    Marker::Bullet { sure } => {
+                        last = None;
+                        format!("<a:buFont typeface=\"Arial\"/><a:buChar char=\"{}\"/>", if *sure { escape(&i.mark, true) } else { "•".into() })
                     }
-                    let kind = counted(shape).ok_or(changed)?;
-                    // PowerPoint counts on from the paragraph right before. After anything else, it is told where to start.
-                    let start = match &last {
-                        Some((at, k, l, v, s)) if at + 1 == spot(*p) && *k == kind && *l == i.level && v + 1 == *value => *s,
-                        _ => *value,
-                    };
-                    last = Some((spot(*p), kind.clone(), i.level, *value, start));
-                    let start = if start == 1 { String::new() } else { format!(" startAt=\"{start}\"") };
-                    format!("<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum type=\"{kind}\"{start}/>")
-                }
-            };
-            plans.push(Plan { p: node, take, stands, level: deeper, bullet });
+                    Marker::Count { value, shape } => {
+                        if *value == 0 {
+                            return Err("PowerPoint's own numbers start at 1, and this list has a 0; make it a list in PowerPoint.".into());
+                        }
+                        let kind = counted(shape).ok_or(changed)?;
+                        // PowerPoint counts on from the paragraph right before. After anything else, it is told where to start.
+                        let start = match &last {
+                            Some((at, k, l, v, s)) if at + 1 == spot(*p) && *k == kind && *l == i.level && v + 1 == *value => *s,
+                            _ => *value,
+                        };
+                        last = Some((spot(*p), kind.clone(), i.level, *value, start));
+                        let start = if start == 1 { String::new() } else { format!(" startAt=\"{start}\"") };
+                        format!("<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum type=\"{kind}\"{start}/>")
+                    }
+                };
+                plans.push(Plan { p: node, take, stands, level: deeper, bullet });
+            }
         }
 
         let t = self.tree(&path)?;
@@ -908,6 +988,12 @@ impl<'a> Deck<'a> {
         }
         Ok(())
     }
+}
+
+/// The nearest darker or lighter shade of a colour that is read on all of these.
+fn readable_on(fg: Rgb, on: &[Rgb], min: f64) -> Option<Rgb> {
+    let mix = |k: u32, end: u32| -> Rgb { std::array::from_fn(|i| ((fg[i] as u32 * (100 - k) + end * k + 50) / 100) as u8) };
+    (0..=100).flat_map(|k| [mix(k, 0), mix(k, 255)]).find(|&c| on.iter().all(|&b| ratio(c, b) >= min))
 }
 
 /// Writes on `own` the first of some elements as it is now, unless `own` has one, or what it will be built on says the same.

@@ -28,5 +28,5 @@ openstage-a11y rules
 `check` always exits 0 whatever it finds, so it never stops a build; `--strict` makes it exit 1 when a finding of a
 rule the project made a blocker fails. It exits 2 when the input cannot be read.
 
-Its dependencies are `serde`, `serde_json` and `flate2`, which the OpenStage tools already have. It reads HTML, CSS,
-XML and ZIP itself, within limits on size (A11Y-1 and the source say which).
+Its dependencies are `serde`, `serde_json` and `flate2`, which the OpenStage tools already have, and `png` and `zune-jpeg` for
+the pictures behind words on slides. It reads HTML, CSS, XML and ZIP itself, within limits on size (A11Y-1 and the source say which).

@@ -57,13 +57,14 @@ Taking an empty heading out can show a skipped level that it hid. A tool shows t
 | `page-title` | automatic when the first slide has a title, else guided (the file's name) | Writes the title in the presentation's properties. |
 | `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly, else guided | Sets the language of the text that names none. |
 | `lang-mismatch` | guided | Sets the language of text marked as being in the wrong one. |
-| `slide-title` | guided when a line at the top of the slide looks like its title, else manual | The line at the top becomes the title and keeps its place and its look; an empty title box goes. With no such line, the words given go in the slide's empty title box when nothing is in its way, where they can be seen, or else in a title just above the slide's top edge, which screen readers read and nobody sees when the slides are shown. The offer says which. |
-| `slide-title-same` | guided | Gives the slide a title of its own. The suggestion adds a number, such as "Listening (2)", that no other slide has. |
+| `slide-title` | guided when a line at the top of the slide looks like its title, else manual | The line at the top becomes the title and keeps its place and its look; an empty title box goes. With no such line, the words given go in the slide's empty title box when nothing is in its way, where they can be seen, or else in a title just above the slide's top edge, which screen readers read and nobody sees when the slides are shown. The offer says which. The new title is read first when that hides nothing. |
+| `slide-title-same` | manual | Gives the slide the title the author types. The offer names every slide with the title and suggests nothing: a number added to it would say nothing about the slide. With no answer the title stays as it is. |
+| `slide-order` | automatic for the title; guided for the rest (`above`); by-hand when it would hide something | Moves the title to the start of the reading order, or a thing to just before what stands under it. Nothing changes place on the slide. Things later in the order are drawn over earlier ones, so where a move could change what is seen, it is left to a person. |
 | `slide-transition` | guided | Takes the effect or the timing off. Slides then move on with a click. |
 | `alt-missing`, `alt-weak` | manual | Writes the description, or marks the object as decorative. |
-| `contrast-text` | guided | Changes the colour of that pair on the slide to the nearest shade that passes. A link keeps the new colour in place of the theme's link colour. |
+| `contrast-text` | guided | Changes the colour of that pair on the slide to the nearest shade that passes. Over a picture, it is one that passes on both the darkest and the lightest part under the words. A link keeps the new colour in place of the theme's link colour. |
 | `table-headers` | guided, or by-hand as for a Word file | Turns on the table's header row. Cells with a fill of their own keep the text colour they had. |
-| `list-unmarked` | guided | Takes the typed marks off and makes real bullets or numbers, with the same numbers. |
+| `list-unmarked` | guided | Takes the typed marks off and makes real bullets or numbers, with the same numbers. In a list of separate text boxes, each box keeps its place and its number. |
 | `link-vague`, `link-address` | manual | Changes the link's words, not where it goes. |
 | `text-small` | guided | Makes the text 9 points as shown, or the size given, allowing for PowerPoint's own shrinking to fit. |
 | `table-merged`, `captions-missing` | by-hand | |

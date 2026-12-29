@@ -1,6 +1,6 @@
 {
   "catalogue": "A11Y-1",
-  "revision": "1.2",
+  "revision": "1.3",
   "wcag": "2.1",
   "statuses": [
     { "id": "pass", "word": "Pass", "symbol": "✓" },
@@ -238,6 +238,7 @@
       "message": "{foreground} on {background} is {ratio} to 1; {size} text needs at least {minimum} to 1.",
       "variants": {
         "uncertain-bold": "{foreground} on {background} is {ratio} to 1, which is enough only if the text is bold, and it could not be told whether it is.",
+        "picture": "{foreground} is about {ratio} to 1 on the picture behind it, which is near {background} there; {size} text needs at least {minimum} to 1.",
         "unknown-background": "The text's colour is {foreground}, but what is behind it (a picture or a gradient) could not be measured."
       },
       "fix": "Make the text darker or its background lighter (or the other way round) until they reach {minimum} to 1."
@@ -418,6 +419,9 @@
       "basis": "requirement",
       "checks": ["html", "docx", "pptx"],
       "message": "These {items} lines are a list typed with \"{marker}\", so a screen reader does not say that it is a list or how long it is.",
+      "variants": {
+        "boxes": "Typed numbers such as \"{marker}\" make one list of separate text boxes, so a screen reader reads each number as plain words."
+      },
       "fix": "Take out the typed marks and use the program's own bullets or numbering (a ul or ol on a web page)."
     },
     {
@@ -742,6 +746,19 @@
       "checks": ["pptx"],
       "message": "Slide {slide} has the same title as slide {first}: \"{title}\".",
       "fix": "Give each slide a title of its own, such as by adding what is new on it."
+    },
+    {
+      "id": "slide-order",
+      "kind": "machine",
+      "title": "Things on a slide read out of order",
+      "wcag": ["1.3.2"],
+      "basis": "requirement",
+      "checks": ["pptx"],
+      "message": "On slide {slide}, the title \"{text}\" is read after \"{after}\".",
+      "variants": {
+        "above": "On slide {slide}, \"{text}\" stands above \"{after}\" and is read after it."
+      },
+      "fix": "Put the things on the slide in the order they should be read. PowerPoint's Selection Pane lists what is read first at the bottom."
     },
     {
       "id": "slide-transition",

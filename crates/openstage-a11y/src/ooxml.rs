@@ -494,6 +494,7 @@ pub(crate) fn read_pptx(bytes: &[u8], c: &mut Collector) -> Result<SlidesFile, S
     let mut pictures = false;
     let mut video = false;
     let mut deck = crate::slides::Deck::default();
+    let seen = crate::picture::Pictures::of(&zip);
     for (si, path) in slides.iter().enumerate() {
         let n = si as u32 + 1;
         let Some(d) = xml(&zip, path) else {
@@ -585,7 +586,7 @@ pub(crate) fn read_pptx(bytes: &[u8], c: &mut Collector) -> Result<SlidesFile, S
             }
         }
         let look = crate::slides::Look::of(&zip, path, &main);
-        crate::slides::Slide { d: &d, path, number: n }.check(&look, &mut deck, c);
+        crate::slides::Slide { d: &d, path, number: n }.check(&look, &seen, &mut deck, c);
     }
     lang_finding(c, lang.clone(), Where::file(&main), "presentation");
     deck.finish(lang.as_deref(), &main, c);

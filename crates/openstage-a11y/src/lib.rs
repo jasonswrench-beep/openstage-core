@@ -23,6 +23,7 @@ mod ooxml;
 mod outline;
 mod package;
 pub mod paths;
+mod picture;
 pub mod repair;
 mod repair_slides;
 pub mod report;
