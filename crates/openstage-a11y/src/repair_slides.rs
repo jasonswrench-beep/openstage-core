@@ -903,11 +903,14 @@ impl<'a> Deck<'a> {
             let deepest = items.iter().map(|i| i.1.level as u32).max().unwrap_or(0) + base;
             let flat = items.len() > 1 && items.iter().all(|i| level(d, i.0) == base) && deepest <= 9 && (base + 1..=deepest).all(|l| from.alike(base, l));
 
-            let mut wide: BTreeMap<usize, i64> = BTreeMap::new();
+            let (mut wide, mut needs): (BTreeMap<usize, i64>, BTreeMap<usize, i64>) = Default::default();
             for (p, i) in items {
                 let points = d.element_children(*p).find(|&r| d.is(r, "a:r")).map_or(18.0, |r| run_points(d, &from, *p, r));
                 let w = wide.entry(i.run).or_insert(if matches!(i.marker, Marker::Bullet { .. }) { 285_750 } else { 342_900 });
-                *w = (*w).max(width(&i.mark, (points * 2.0) as u32) as i64 * 635);
+                let own = width(&i.mark, (points * 2.0) as u32) as i64 * 635;
+                *w = (*w).max(own);
+                let need = needs.entry(i.run).or_insert(0);
+                *need = (*need).max(own);
             }
             // The line before: its place, its kind and level, its number, and where its count starts.
             let mut last: Option<(usize, String, usize, u32, u32)> = None;
@@ -924,7 +927,9 @@ impl<'a> Deck<'a> {
                 let (left, first) = stand(d, &from, *p);
                 let set_in: i64 = text.chars().take(before).map(|c| if c == '\t' { 914_400 } else { 50_800 }).sum();
                 let deeper = (flat && i.level > 0).then_some(base as usize - 1 + i.level);
-                let stands = if first < 0 && set_in == 0 {
+                // A number wider than the room before its words would touch them.
+                let tight = !matches!(i.marker, Marker::Bullet { .. }) && first < 0 && -first < needs[&i.run];
+                let stands = if first < 0 && set_in == 0 && !tight {
                     // A level's own places are another's.
                     deeper.map(|_| (left, first))
                 } else {

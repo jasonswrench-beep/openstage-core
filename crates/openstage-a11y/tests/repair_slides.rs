@@ -375,6 +375,19 @@ fn a_list_keeps_its_numbers() {
 }
 
 #[test]
+fn a_large_number_does_not_touch_its_words() {
+    let hung = |size: u32| text_box(8, [10, 20, 70, 30], &["1) First", "2) Second"].map(|w| p(w, size).replace("<a:p>", "<a:p><a:pPr marL=\"342900\" indent=\"-342900\"/>")).concat());
+    let indents = |size: u32| {
+        let bytes = made(&[title_box(4, &p("Steps", 4000)), hung(size)].concat(), &[]);
+        let id = the(&all(&bytes), "list-unmarked").id.clone();
+        text(&fix(&bytes, &[Choice::accept(&id)], false).bytes, ONE).split(" indent=\"-").skip(1).map(|s| s.split('"').next().unwrap().parse::<i64>().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(indents(1800), [342_900; 2], "there is room, so nothing changes");
+    let wide = indents(4000);
+    assert!(wide[0] == wide[1] && wide[0] > 500_000, "{wide:?}");
+}
+
+#[test]
 fn a_link_with_a_new_colour_says_that_it_keeps_it() {
     // The theme's colour for links, which a link has whatever its text says.
     let link = |own: &str| format!("<a:p><a:r><a:rPr lang=\"en-US\" sz=\"2000\">{own}<a:hlinkClick r:id=\"rId9\"/></a:rPr><a:t>The library's guide</a:t></a:r></a:p>");

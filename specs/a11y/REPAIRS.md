@@ -64,7 +64,7 @@ Taking an empty heading out can show a skipped level that it hid. A tool shows t
 | `alt-missing`, `alt-weak` | manual | Writes the description, or marks the object as decorative. |
 | `contrast-text` | guided | Changes the colour of that pair on the slide to the nearest shade that passes. Over a picture, it is one that passes on both the darkest and the lightest part under the words. A link keeps the new colour in place of the theme's link colour. |
 | `table-headers` | guided, or by-hand as for a Word file | Turns on the table's header row. Cells with a fill of their own keep the text colour they had. |
-| `list-unmarked` | guided | Takes the typed marks off and makes real bullets or numbers, with the same numbers. In a list of separate text boxes, each box keeps its place and its number. |
+| `list-unmarked` | guided | Takes the typed marks off and makes real bullets or numbers, with the same numbers. In a list of separate text boxes, each box keeps its place and its number. The words move a little to the right when the number would touch them. |
 | `link-vague`, `link-address` | manual | Changes the link's words, not where it goes. |
 | `text-small` | guided | Makes the text 9 points as shown, or the size given, allowing for PowerPoint's own shrinking to fit. |
 | `table-merged`, `captions-missing` | by-hand | |
