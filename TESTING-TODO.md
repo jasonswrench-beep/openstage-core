@@ -96,7 +96,8 @@ no screen to share and no one to allow screen recording, so nothing below has be
 - [ ] **Compare a presentation and a web page in Ally and YuJa Panorama** (revision 1.2), the same way, with
   `pptx-look-clean\clean.pptx` and `html-structure-clean\clean.html`. Look above all at what Panorama says about slide
   transitions and about contrast in theme colours. The author ran five real presentations through YuJa Panorama on 2026-12-29,
-  before and after repair; revision 1.3 comes from what it found. The same five are to be run again.
+  before and after repair; revision 1.3 comes from what it found. Run again on
+  2026-12-30, the repaired files got 100, 100, 99, 100 and 100.
 - [ ] **Optional: compare with a checker you trust.** Run `openstage-a11y check <a help site or exported page>` and a
   browser checker you use on the same page; differences are worth a case in `testsets\a11y`.
 
