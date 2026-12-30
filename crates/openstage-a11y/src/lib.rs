@@ -5,7 +5,7 @@
 //! checks only a person can make. Findings warn; nothing here stops anything. A project can turn chosen rules into
 //! blockers of its own ([`Settings`]), and the lists are empty unless the author fills them.
 //!
-//! For a Word file, [`repair`] says what can be done about each finding and makes a new, repaired copy.
+//! For a Word file or a presentation, [`repair`] says what can be done about each finding and makes a new, repaired copy.
 //!
 //! ```
 //! let report = openstage_a11y::check_bytes("page.html", b"<html><title>Hi</title><p>Hello</p></html>", &Default::default()).unwrap();
@@ -21,8 +21,11 @@ mod epub;
 pub mod html;
 mod ooxml;
 mod outline;
+mod package;
 pub mod paths;
+mod picture;
 pub mod repair;
+mod repair_slides;
 pub mod report;
 pub mod settings;
 mod slides;
@@ -158,7 +161,7 @@ fn check_with(name: &str, bytes: &[u8], options: &Options, load: &dyn Fn(&str) -
         }
         "epub" => epub::check(bytes, &mut c).map_err(Error::Damaged)?,
         "docx" => ooxml::check_docx(bytes, &mut c).map_err(Error::Damaged)?,
-        "pptx" => ooxml::check_pptx(bytes, &mut c).map_err(Error::Damaged)?,
+        "pptx" => ooxml::read_pptx(bytes, &mut c).map_err(Error::Damaged)?.slides.len() as u32,
         "vtt" => {
             vtt::check(&file, &text_of(bytes), &mut c);
             1

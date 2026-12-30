@@ -39,7 +39,7 @@ Accessibility+ publishes groups of checks, not single ones, so "Yes" there means
 | What is checked | Ally | YuJa Panorama | A11Y-1 rule |
 |---|---|---|---|
 | Description on pictures | Major | Major | `alt-missing`, `alt-weak` |
-| Contrast | Major | Major | `contrast-text` (not in tables, charts and diagrams) |
+| Contrast | Major | Major | `contrast-text`, also over most pictures (not in tables, charts and diagrams) |
 | Slide titles | Major, as headings: one title for each 7 slides | Major | `slide-title` (every slide), `slide-title-same` |
 | Document title | | Major | `page-title` |
 | Table with no header row | Major | Major | `table-headers`; also `table-merged` |
@@ -47,7 +47,7 @@ Accessibility+ publishes groups of checks, not single ones, so "Yes" there means
 | Link words | | Minor | `link-vague`, `link-address` |
 | Language not set, or the wrong one | Minor | Minor | `page-lang`, `lang-mismatch` |
 | Text under 9 points | | Minor | `text-small` |
-| Reading order | | Minor | A person checks it (`reading-order`) |
+| Reading order | | Minor | `slide-order` (a title read late, a thing read after what stands under it); a person checks the rest (`reading-order`) |
 | Damaged or protected with a password | Severe | Severe | The engine says that it cannot check the file, and why |
 | Old file format | | Off by default | Not checked: only .pptx is read |
 

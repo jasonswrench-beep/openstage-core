@@ -1,4 +1,4 @@
-//! Repairs of a Word file (`specs/a11y/REPAIRS.md`): what can be done about each finding, and a new copy of the file
+//! Repairs of a Word file or a presentation (`specs/a11y/REPAIRS.md`): what can be done about each finding, and a new copy of the file
 //! with the chosen repairs made. The file given is never changed, and everything a repair is not about is written back
 //! as it was.
 //!
@@ -16,12 +16,13 @@ use crate::dom::{squash, Dom};
 use crate::html::{lang_tag_ok, placeholder_alt, placeholder_title};
 use crate::ooxml::{para_props, heading_of, read_docx, rel_target, style_id, WStyle, WordFile};
 use crate::outline::{outlines, Item};
+use crate::package::{part, Outcome, Package};
 use crate::paths::dir;
+use crate::repair_slides::Deck;
 use crate::report::{Collector, Finding, Input, Report};
 use crate::text::{other_language, short, tag_for, Marker, SMALL_POINTS};
 use crate::tree::{escape, Tree};
 use crate::word::{look, run_text, runs, stand, typed_line, Look};
-use crate::zip::Zip;
 use crate::{check_bytes, kind_of, Error, Options};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,7 @@ pub enum Tier {
     Guided,
     /// Needs words only a person can give.
     Manual,
-    /// Not made here: a person does it in Word.
+    /// Not made here: a person does it in Word or PowerPoint.
     ByHand,
 }
 
@@ -91,7 +92,7 @@ pub struct Choice {
     /// The answer; without one the offer's suggestion is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
-    /// Mark the picture as decorative (for `alt-missing`, `alt-weak` and `object-floating`).
+    /// Mark the picture as decorative (for `alt-missing`, `alt-weak` and, in a Word file, `object-floating`).
     #[serde(default)]
     pub decorative: bool,
 }
@@ -139,17 +140,58 @@ pub struct Repaired {
     pub after: Report,
 }
 
-/// What can be repaired in a Word file, one offer for each finding of its report, in the same order.
+/// What can be repaired in a Word file or a presentation, one offer for each finding of its report, in the same order.
 pub fn offers(name: &str, bytes: &[u8], options: &Options) -> Result<Offers, Error> {
-    let job = Job::open(name, bytes, options)?;
-    Ok(Offers { report: job.report.clone(), offers: job.offers() })
+    let job = open(name, bytes, options)?;
+    Ok(Offers { report: job.report().clone(), offers: job.offers() })
 }
 
-/// Makes a new copy with the chosen repairs, and, when `automatic` is set, those that need no asking. A choice may also
-/// name a line that has no finding, to make it a heading: `heading-unmarked word/document.xml#object=paragraph 5` with
-/// a level as its answer.
+/// One file being repaired.
+pub(crate) trait Repairs {
+    fn report(&self) -> &Report;
+    /// One for each finding of the report, in the same order.
+    fn offers(&self) -> Vec<Offer>;
+    /// When a rule's repairs are made: the lowest first.
+    fn turn(&self, rule: &str) -> u8;
+    /// Makes the repair for finding `i`, and says what was done when it is not what the offer said. An answer is there
+    /// unless the repair asks for nothing or none was given.
+    fn make(&mut self, i: usize, answer: Option<String>, decorative: bool) -> Outcome<Option<String>>;
+    /// A repair of a place that has no finding: its rule, and what was done. `None` when there is no such repair.
+    fn make_anywhere(&mut self, _: &Choice) -> Option<Outcome<(&'static str, String)>> {
+        None
+    }
+    /// The new file.
+    fn finish(&mut self) -> Outcome<Vec<u8>>;
+}
+
+fn open<'a>(name: &str, bytes: &'a [u8], options: &Options) -> Result<Box<dyn Repairs + 'a>, Error> {
+    match kind_of(name, bytes) {
+        Some("docx") => Ok(Box::new(Job::open(name, bytes, options)?)),
+        Some("pptx") => Ok(Box::new(Deck::open(name, bytes, options)?)),
+        _ => Err(Error::Unsupported("only Word files (.docx) and presentations (.pptx) can be repaired so far".into())),
+    }
+}
+
+/// An offer for each finding: `fill` says what it is.
+pub(crate) fn offer_each(report: &Report, fill: impl Fn(usize, &Finding, &mut Offer)) -> Vec<Offer> {
+    let mut ids: BTreeMap<String, usize> = BTreeMap::new();
+    let list = report.findings.iter().enumerate();
+    list.map(|(i, f)| {
+        let n = ids.entry(f.key.clone()).or_insert(0);
+        *n += 1;
+        let id = if *n == 1 { f.key.clone() } else { format!("{}~{n}", f.key) };
+        let mut o = Offer { id, rule: f.rule.clone(), tier: Tier::Guided, action: String::new(), ask: Ask::Nothing, suggestion: None, before: String::new(), after: None, places: 1 };
+        fill(i, f, &mut o);
+        o
+    })
+    .collect()
+}
+
+/// Makes a new copy with the chosen repairs, and, when `automatic` is set, those that need no asking. In a Word file a
+/// choice may also name a line that has no finding, to make it a heading:
+/// `heading-unmarked word/document.xml#object=paragraph 5` with a level as its answer.
 pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, options: &Options) -> Result<Repaired, Error> {
-    let mut job = Job::open(name, bytes, options)?;
+    let mut job = open(name, bytes, options)?;
     let offers = job.offers();
     let mut todo: Vec<(Option<usize>, Choice)> = Vec::new();
     let (mut done, mut skipped) = (Vec::new(), Vec::new());
@@ -160,27 +202,12 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
             skipped.push(skip(&c.id, "It was chosen twice; the first answer was used."));
             continue;
         }
-        let i = offers.iter().position(|o| o.id == c.id);
-        if i.is_none() && !c.id.starts_with("heading-unmarked ") {
-            skipped.push(skip(&c.id, "This file has no such finding."));
-            continue;
-        }
-        todo.push((i, c.clone()));
+        todo.push((offers.iter().position(|o| o.id == c.id), c.clone()));
     }
     if automatic {
         todo.extend(offers.iter().enumerate().filter(|(_, o)| o.tier == Tier::Automatic && !seen.contains(&o.id)).map(|(i, o)| (Some(i), Choice::accept(&o.id))));
     }
-    // Changes of level first: they move the headings the file had, and a new heading has the level it was given. What takes
-    // paragraphs out comes last.
-    todo.sort_by_key(|(i, _)| {
-        let turn = match i.map_or("heading-unmarked", |i| offers[i].rule.as_str()) {
-            "heading-start" | "heading-order" | "heading-deep" => 0,
-            "heading-empty" => 2,
-            "spacing-empty" => 3,
-            _ => 1,
-        };
-        (turn, *i)
-    });
+    todo.sort_by_key(|(i, c)| (job.turn(i.map_or_else(|| c.id.split(' ').next().unwrap_or(""), |i| offers[i].rule.as_str())), *i));
     for (i, c) in todo {
         let result = match i {
             Some(i) if offers[i].tier == Tier::ByHand => Err("This has to be put right by hand.".to_string()),
@@ -188,17 +215,16 @@ pub fn repair(name: &str, bytes: &[u8], choices: &[Choice], automatic: bool, opt
                 let answer = c.answer.clone().or_else(|| offers[i].suggestion.clone()).map(|a| a.trim().to_string());
                 job.make(i, answer, c.decorative).map(|action| (offers[i].rule.clone(), action.unwrap_or_else(|| offers[i].action.clone())))
             }
-            None => job.heading_anywhere(&c).map(|a| ("heading-unmarked".to_string(), a)),
+            None => job.make_anywhere(&c).unwrap_or_else(|| Err("This file has no such finding.".into())).map(|(rule, action)| (rule.to_string(), action)),
         };
         match result {
             Ok((rule, action)) => done.push(Done { id: c.id, rule, action }),
             Err(reason) => skipped.push(Skipped { id: c.id, reason }),
         }
     }
-    job.count_captions();
-    let new = job.write().map_err(Error::Damaged)?;
+    let new = job.finish().map_err(Error::Damaged)?;
     let after = check_bytes(name, &new, options)?;
-    Ok(Repaired { bytes: new, done, skipped, before: job.report, after })
+    Ok(Repaired { bytes: new, done, skipped, before: job.report().clone(), after })
 }
 
 const PPR: &[&str] = &[
@@ -222,21 +248,17 @@ const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/rela
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const DECORATIVE: &str = "http://schemas.microsoft.com/office/drawing/2017/decorative";
 
-type Outcome<T> = Result<T, String>;
-
-/// One file being repaired.
+/// One Word file being repaired.
 struct Job<'a> {
-    bytes: &'a [u8],
-    zip: Zip<'a>,
+    /// The parts other than the main one.
+    pack: Package<'a>,
     file: WordFile,
     folder: String,
     report: Report,
     /// The nodes each finding is about, in `doc`.
     nodes: BTreeMap<usize, Vec<usize>>,
-    /// The main part, and the others that have been opened to be changed.
+    /// The main part.
     doc: Tree,
-    parts: BTreeMap<String, Tree>,
-    changed: BTreeSet<String>,
     name: String,
     /// What each element the checks read is in `doc`.
     same: BTreeMap<usize, usize>,
@@ -273,7 +295,7 @@ struct Level {
 }
 
 /// How wide a typed mark is, in twentieths of a point, in letters of a size in half-points.
-fn width(mark: &str, size: u32) -> i32 {
+pub(crate) fn width(mark: &str, size: u32) -> i32 {
     let em = |c: char| match c {
         'i' | 'l' | 'j' | '.' | ',' | ')' | '(' | '-' => 333,
         'I' => 333,
@@ -283,42 +305,65 @@ fn width(mark: &str, size: u32) -> i32 {
     (mark.chars().map(em).sum::<i32>() + 250) * size as i32 / 100
 }
 
+impl Repairs for Job<'_> {
+    fn report(&self) -> &Report {
+        &self.report
+    }
+
+    fn offers(&self) -> Vec<Offer> {
+        let levels = self.suggested_levels();
+        offer_each(&self.report, |i, f, o| {
+            o.places = self.marked(i).len().max(1);
+            self.fill(i, f, o, &levels);
+        })
+    }
+
+    /// Changes of level first: they move the headings the file had, and a new heading has the level it was given. What
+    /// takes paragraphs out comes last.
+    fn turn(&self, rule: &str) -> u8 {
+        match rule {
+            "heading-start" | "heading-order" | "heading-deep" => 0,
+            "heading-empty" => 2,
+            "spacing-empty" => 3,
+            _ => 1,
+        }
+    }
+
+    fn make(&mut self, i: usize, answer: Option<String>, decorative: bool) -> Outcome<Option<String>> {
+        self.repair(i, answer, decorative)
+    }
+
+    fn make_anywhere(&mut self, c: &Choice) -> Option<Outcome<(&'static str, String)>> {
+        c.id.starts_with("heading-unmarked ").then(|| self.heading_anywhere(c).map(|a| ("heading-unmarked", a)))
+    }
+
+    fn finish(&mut self) -> Outcome<Vec<u8>> {
+        self.count_captions();
+        self.pack.write(Some((&self.file.main, &self.doc)))
+    }
+}
+
 impl<'a> Job<'a> {
     fn open(name: &str, bytes: &'a [u8], options: &Options) -> Result<Job<'a>, Error> {
-        if kind_of(name, bytes) != Some("docx") {
-            return Err(Error::Unsupported("only Word files (.docx) can be repaired so far".into()));
-        }
         // The plain check says why, when the file cannot be read.
         check_bytes(name, bytes, options)?;
-        let zip = Zip::open(bytes).map_err(Error::Damaged)?;
-        if zip.names().iter().any(|n| n.starts_with("_xmlsignatures/")) {
-            return Err(Error::Unsupported("it has a digital signature, which a repair would break; ask its signer for a copy without one".into()));
-        }
+        let pack = Package::open(bytes)?;
         let mut c = Collector::new("docx");
         let file = read_docx(bytes, &mut c).map_err(Error::Damaged)?;
         let marked = c.marked();
         let short_name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
         let report = c.finish(Input { name: short_name.clone(), kind: "docx".into(), files: 1 });
-        let doc = part(&zip, &file.main).map_err(Error::Damaged)?;
-        // The two readers must agree on every element, or a repair could land in the wrong place.
-        let (theirs, ours) = (file.d.elements(), doc.within(0));
-        let agree = theirs.len() == ours.len() && theirs.iter().zip(&ours).all(|(&a, &b)| file.d.name(a).map_or(false, |n| n.eq_ignore_ascii_case(doc.name(b))));
-        if file.d.truncated || !agree {
-            return Err(Error::Damaged("it is too large, or its main part is written in a way the repairs do not follow".into()));
-        }
-        let same: BTreeMap<usize, usize> = theirs.iter().copied().zip(ours.iter().copied()).collect();
+        let doc = part(&pack.zip, &file.main).map_err(Error::Damaged)?;
+        let same = matched(&file.d, &doc).ok_or_else(|| Error::Damaged("it is too large, or its main part is written in a way the repairs do not follow".into()))?;
         let nodes = marked.into_iter().map(|(i, v)| (i, v.iter().filter_map(|n| same.get(n).copied()).collect())).collect();
         let levels = file.d.find_all("w:p").into_iter().filter_map(|p| Some((same[&p], heading_of(&file.d, &file.styles, p)?))).collect();
         Ok(Job {
-            bytes,
             folder: dir(&file.main),
             paragraphs: doc.all("w:p"),
             tables: doc.all("w:tbl"),
             links: doc.all("w:hyperlink"),
             controls: doc.all("w:sdt"),
-            zip, file, report, nodes, doc, same, levels,
-            parts: BTreeMap::new(),
-            changed: BTreeSet::new(),
+            pack, file, report, nodes, doc, same, levels,
             numbers: Vec::new(),
             name: short_name,
         })
@@ -370,12 +415,6 @@ impl<'a> Job<'a> {
         heads.into_iter().next().map(|h| short(&h.1, 200))
     }
 
-    fn title_from_name(&self) -> Option<String> {
-        let stem = self.name.rsplit_once('.').map_or(self.name.as_str(), |x| x.0);
-        let t = squash(&stem.replace(['_', '-', '.'], " "));
-        (!t.is_empty() && !placeholder_title(&t)).then_some(t)
-    }
-
     /// The level suggested for each line made to look like a heading, by paragraph. The headings the file has count as they
     /// are once their own levels are put right, so that one stray "Heading 7" does not send every line after it to level 6.
     /// Lines set the same way get the same level, and one at the left gets the level below a centred one.
@@ -420,21 +459,6 @@ impl<'a> Job<'a> {
 
     // ---- the offers ----
 
-    fn offers(&self) -> Vec<Offer> {
-        let mut ids: BTreeMap<String, usize> = BTreeMap::new();
-        let levels = self.suggested_levels();
-        let list = self.report.findings.iter().enumerate();
-        list.map(|(i, f)| {
-            let n = ids.entry(f.key.clone()).or_insert(0);
-            *n += 1;
-            let id = if *n == 1 { f.key.clone() } else { format!("{}~{n}", f.key) };
-            let mut o = Offer { id, rule: f.rule.clone(), tier: Tier::Guided, action: String::new(), ask: Ask::Nothing, suggestion: None, before: String::new(), after: None, places: self.marked(i).len().max(1) };
-            self.fill(i, f, &mut o, &levels);
-            o
-        })
-        .collect()
-    }
-
     fn fill(&self, i: usize, f: &Finding, o: &mut Offer, levels: &BTreeMap<usize, u8>) {
         let node = self.numbered(f);
         let get = |k: &str| f.params.get(k).cloned().unwrap_or_default();
@@ -447,7 +471,7 @@ impl<'a> Job<'a> {
                 if o.suggestion.is_some() {
                     o.tier = Tier::Automatic;
                 } else {
-                    o.suggestion = self.title_from_name();
+                    o.suggestion = title_from_name(&self.name);
                 }
                 o.action = "Write the title in the document's properties.".into();
                 o.after = o.suggestion.clone();
@@ -703,8 +727,7 @@ impl<'a> Job<'a> {
 
     // ---- making them ----
 
-    /// Makes the repair for finding `i`. An answer is there unless the repair asks for nothing or none was given.
-    fn make(&mut self, i: usize, answer: Option<String>, decorative: bool) -> Outcome<Option<String>> {
+    fn repair(&mut self, i: usize, answer: Option<String>, decorative: bool) -> Outcome<Option<String>> {
         let f = self.report.findings[i].clone();
         let node = self.numbered(&f).filter(|&n| self.doc.here(n));
         let nodes: Vec<usize> = self.marked(i).iter().copied().filter(|&n| self.doc.here(n)).collect();
@@ -717,7 +740,7 @@ impl<'a> Job<'a> {
             }
             let n = *nodes.first().ok_or(gone)?;
             let pr = if self.doc.name(n) == "wp:docPr" { n } else { self.doc.child(n, "wp:docPr").ok_or("This older kind of picture cannot be marked as decorative; describe it instead.")? };
-            self.decorate(pr);
+            decorate(&mut self.doc, pr);
             return Ok(Some("Mark the picture as decorative.".into()));
         }
         match f.rule.as_str() {
@@ -726,7 +749,7 @@ impl<'a> Job<'a> {
                 if placeholder_title(&t) {
                     return Err(format!("\"{t}\" does not say what the document is about."));
                 }
-                self.set_title(&t)?;
+                self.pack.set_title(&t, "Word")?;
             }
             "page-lang" => self.set_language(&language(&text()?)?, None)?,
             "lang-mismatch" => {
@@ -1031,14 +1054,14 @@ impl<'a> Job<'a> {
     /// The file's styles, added when it has none, as some programs that write Word files leave them out.
     fn styles(&mut self) -> Outcome<&mut Tree> {
         let path = format!("{}/styles.xml", self.folder);
-        if !self.zip.has(&path) && !self.parts.contains_key(&path) {
+        if !self.pack.zip.has(&path) && !self.pack.parts.contains_key(&path) {
             let rels = format!("{}/_rels/{}.rels", self.folder, self.file.main.rsplit('/').next().unwrap_or("document.xml"));
-            if rel_target(&self.zip, &rels, &self.folder, "/styles").is_some() {
+            if rel_target(&self.pack.zip, &rels, &self.folder, "/styles").is_some() {
                 return Err("Its styles are kept in an unusual place; make this change in Word.".into());
             }
-            self.add_part(&path, &format!("<w:styles xmlns:w=\"{W}\"></w:styles>"), "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml", &rels, "styles.xml", &format!("{OFFICE}/styles"))?;
+            self.pack.add_part(&path, &format!("<w:styles xmlns:w=\"{W}\"></w:styles>"), "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml", &rels, "styles.xml", &format!("{OFFICE}/styles"))?;
         }
-        self.part_to_change(&path)
+        self.pack.part_to_change(&path)
     }
 
     /// The id of Word's own style for a heading level, added when the file does not have it.
@@ -1427,17 +1450,17 @@ impl<'a> Job<'a> {
     /// Adds a list to the numbering part, and gives its number.
     fn new_list(&mut self, levels: &[Option<Level>]) -> Outcome<String> {
         let rels = format!("{}/_rels/{}.rels", self.folder, self.file.main.rsplit('/').next().unwrap_or("document.xml"));
-        let path = match rel_target(&self.zip, &rels, &self.folder, "/numbering") {
+        let path = match rel_target(&self.pack.zip, &rels, &self.folder, "/numbering") {
             Some(p) => p,
             None => {
                 let p = format!("{}/numbering.xml", self.folder);
-                if !self.parts.contains_key(&p) {
-                    self.add_part(&p, &format!("<w:numbering xmlns:w=\"{W}\"></w:numbering>"), "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml", &rels, "numbering.xml", &format!("{OFFICE}/numbering"))?;
+                if !self.pack.parts.contains_key(&p) {
+                    self.pack.add_part(&p, &format!("<w:numbering xmlns:w=\"{W}\"></w:numbering>"), "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml", &rels, "numbering.xml", &format!("{OFFICE}/numbering"))?;
                 }
                 p
             }
         };
-        let t = self.part_to_change(&path)?;
+        let t = self.pack.part_to_change(&path)?;
         let root = t.root();
         let next = |t: &Tree, name: &str, attr: &str| t.all(name).into_iter().filter_map(|n| t.attr(n, attr)?.parse::<u32>().ok()).max().map_or(1, |m| m + 1);
         let (kind, num) = (next(t, "w:abstractNum", "w:abstractNumId"), next(t, "w:num", "w:numId"));
@@ -1478,22 +1501,6 @@ impl<'a> Job<'a> {
             }
         }
         Ok(())
-    }
-
-    fn decorate(&mut self, pr: usize) {
-        self.doc.set_attr(pr, "descr", "");
-        self.doc.drop_attr(pr, "title");
-        let old: Vec<usize> = self.doc.within(pr).into_iter().filter(|&x| self.doc.name(x).ends_with(":decorative")).collect();
-        if let Some(&d) = old.first() {
-            self.doc.set_attr(d, "val", "1");
-            return;
-        }
-        let main = "http://schemas.openxmlformats.org/drawingml/2006/main";
-        let ext = format!("<a:ext uri=\"{{C183D7F6-B498-43B3-948B-1728B52AA6E4}}\"><adec:decorative xmlns:adec=\"{DECORATIVE}\" val=\"1\"/></a:ext>");
-        match self.doc.child(pr, "a:extLst") {
-            Some(l) => self.doc.insert(l, None, &ext),
-            None => self.doc.insert(pr, None, &format!("<a:extLst xmlns:a=\"{main}\">{ext}</a:extLst>")),
-        };
     }
 
     /// Turns a floating object (`wp:anchor`) into one in line with the text (`wp:inline`).
@@ -1725,26 +1732,6 @@ impl<'a> Job<'a> {
 
     // ---- the other parts ----
 
-    fn set_title(&mut self, title: &str) -> Outcome<()> {
-        let path = "docProps/core.xml";
-        if !self.zip.has(path) && !self.parts.contains_key(path) {
-            if rel_target(&self.zip, "_rels/.rels", "", "/core-properties").is_some() {
-                return Err("Its properties are kept in an unusual place; write the title in Word.".into());
-            }
-            let xml = "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"></cp:coreProperties>";
-            self.add_part(path, xml, "application/vnd.openxmlformats-package.core-properties+xml", "_rels/.rels", path, "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties")?;
-        }
-        let t = self.part_to_change(path)?;
-        let root = t.root();
-        let n = match t.child(root, "dc:title") {
-            Some(n) => n,
-            None if t.attr(root, "xmlns:dc").is_some() => t.insert(root, None, "<dc:title/>"),
-            None => t.insert(root, None, "<dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\"/>"),
-        };
-        t.set_text(n, title);
-        Ok(())
-    }
-
     /// Sets the language new text and unmarked text has. With `old`, text marked as being in that language changes too.
     fn set_language(&mut self, lang: &str, old: Option<&str>) -> Outcome<()> {
         let t = self.styles()?;
@@ -1771,59 +1758,6 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
-    /// Another part, read so that it can be changed.
-    fn part_to_change(&mut self, path: &str) -> Outcome<&mut Tree> {
-        if !self.parts.contains_key(path) {
-            let t = part(&self.zip, path)?;
-            self.parts.insert(path.to_string(), t);
-        }
-        self.changed.insert(path.to_string());
-        Ok(self.parts.get_mut(path).expect("it was just put there"))
-    }
-
-    /// Adds a part, with its kind and a relationship to it.
-    fn add_part(&mut self, path: &str, xml: &str, kind: &str, rels: &str, target: &str, relation: &str) -> Outcome<()> {
-        let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-        if !self.zip.has(rels) && !self.parts.contains_key(rels) {
-            self.parts.insert(rels.to_string(), Tree::parse(&format!("{head}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>"))?);
-        }
-        let t = self.part_to_change("[Content_Types].xml")?;
-        // A prefix on the list's own name would be needed on what is put in it.
-        if t.name(t.root()) != "Types" {
-            return Err("Its list of parts is written in an unusual way.".into());
-        }
-        let name = format!("/{path}");
-        if !t.all("Override").into_iter().any(|o| t.attr(o, "PartName").map_or(false, |p| p.eq_ignore_ascii_case(&name))) {
-            t.insert(t.root(), None, &format!("<Override PartName=\"{}\" ContentType=\"{kind}\"/>", escape(&name, true)));
-        }
-        let t = self.part_to_change(rels)?;
-        if t.name(t.root()) != "Relationships" {
-            return Err("Its list of relationships is written in an unusual way.".into());
-        }
-        let ids: BTreeSet<String> = t.all("Relationship").into_iter().filter_map(|r| t.attr(r, "Id")).collect();
-        let id = (1..).map(|i| format!("rIdA11y{i}")).find(|i| !ids.contains(i)).expect("there is always another number");
-        t.insert(t.root(), None, &format!("<Relationship Id=\"{id}\" Type=\"{relation}\" Target=\"{target}\"/>"));
-        self.parts.insert(path.to_string(), Tree::parse(&format!("{head}{xml}"))?);
-        self.changed.insert(path.to_string());
-        Ok(())
-    }
-
-    /// The new file. A part whose text did not change keeps its packed bytes.
-    fn write(&self) -> Outcome<Vec<u8>> {
-        let mut out = BTreeMap::new();
-        let parts = self.changed.iter().filter_map(|p| Some((p.as_str(), self.parts.get(p)?))).chain([(self.file.main.as_str(), &self.doc)]);
-        for (path, tree) in parts {
-            let new = tree.write();
-            let old = self.zip.read(path).unwrap_or_default();
-            // The mark some programs put at the start of a file, left as it was.
-            let mark: &[u8] = if old.starts_with(b"\xEF\xBB\xBF") { b"\xEF\xBB\xBF" } else { b"" };
-            let new = [mark, new.as_bytes()].concat();
-            if new != old {
-                out.insert(path.to_string(), new);
-            }
-        }
-        if out.is_empty() { Ok(self.bytes.to_vec()) } else { self.zip.with_changed(&out) }
-    }
 }
 
 impl Tree {
@@ -1842,18 +1776,43 @@ impl Tree {
     }
 }
 
-/// A part as a tree. Only UTF-8 is changed, which is what Word writes.
-fn part(zip: &Zip, path: &str) -> Outcome<Tree> {
-    let bytes = zip.read(path)?;
-    let text = std::str::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).map_err(|_| format!("{path} is not written in UTF-8"))?;
-    Tree::parse(text).map_err(|e| format!("{path} is not well formed: {e}"))
+/// Marks a picture as decorative, by its `docPr` (Word) or `cNvPr` (PowerPoint).
+pub(crate) fn decorate(t: &mut Tree, pr: usize) {
+    t.set_attr(pr, "descr", "");
+    t.drop_attr(pr, "title");
+    let old: Vec<usize> = t.within(pr).into_iter().filter(|&x| t.name(x).ends_with(":decorative")).collect();
+    if let Some(&d) = old.first() {
+        t.set_attr(d, "val", "1");
+        return;
+    }
+    let main = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let ext = format!("<a:ext uri=\"{{C183D7F6-B498-43B3-948B-1728B52AA6E4}}\"><adec:decorative xmlns:adec=\"{DECORATIVE}\" val=\"1\"/></a:ext>");
+    match t.child(pr, "a:extLst") {
+        Some(l) => t.insert(l, None, &ext),
+        None => t.insert(pr, None, &format!("<a:extLst xmlns:a=\"{main}\">{ext}</a:extLst>")),
+    };
 }
 
-fn known_language(name: &str) -> Option<&'static str> {
+/// Which element of a part as the repairs read it each element of the checks is, or `None` when the two readers do not
+/// agree on all of them: a repair could land in the wrong place.
+pub(crate) fn matched(d: &Dom, t: &Tree) -> Option<BTreeMap<usize, usize>> {
+    let (theirs, ours) = (d.elements(), t.within(0));
+    let agree = theirs.len() == ours.len() && theirs.iter().zip(&ours).all(|(&a, &b)| d.name(a).map_or(false, |n| n.eq_ignore_ascii_case(t.name(b))));
+    (agree && !d.truncated).then(|| theirs.into_iter().zip(ours).collect())
+}
+
+/// A title from a file's name, when it says something.
+pub(crate) fn title_from_name(name: &str) -> Option<String> {
+    let stem = name.rsplit_once('.').map_or(name, |x| x.0);
+    let t = squash(&stem.replace(['_', '-', '.'], " "));
+    (!t.is_empty() && !placeholder_title(&t)).then_some(t)
+}
+
+pub(crate) fn known_language(name: &str) -> Option<&'static str> {
     ["English", "Spanish", "French", "German", "Italian", "Portuguese"].into_iter().find(|n| *n == name)
 }
 
-fn language(tag: &str) -> Outcome<String> {
+pub(crate) fn language(tag: &str) -> Outcome<String> {
     if lang_tag_ok(tag) { Ok(tag.to_string()) } else { Err(format!("\"{tag}\" is not a language tag; write one such as en-US.")) }
 }
 
@@ -1861,14 +1820,14 @@ fn level(answer: &str) -> Outcome<u8> {
     answer.parse().ok().filter(|l| (1..=6).contains(l)).ok_or_else(|| "A heading's level is a number from 1 to 6.".into())
 }
 
-fn rgb(v: &str) -> Option<Rgb> {
+pub(crate) fn rgb(v: &str) -> Option<Rgb> {
     let v = v.trim();
     let digits = v.strip_prefix('#').unwrap_or(v);
     (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| parse_css_color(&format!("#{digits}")))?.map(|c| c.rgb)
 }
 
 /// The nearest darker (or, on a dark background, lighter) shade of a colour that reaches the ratio.
-fn readable(fg: Rgb, bg: Rgb, min: f64) -> Rgb {
+pub(crate) fn readable(fg: Rgb, bg: Rgb, min: f64) -> Rgb {
     let end: Rgb = if ratio([0, 0, 0], bg) >= ratio([255, 255, 255], bg) { [0, 0, 0] } else { [255, 255, 255] };
     let mix = |k: u32| -> Rgb { std::array::from_fn(|i| ((fg[i] as u32 * (100 - k) + end[i] as u32 * k + 50) / 100) as u8) };
     (0..=100).map(mix).find(|&c| ratio(c, bg) >= min).unwrap_or(end)

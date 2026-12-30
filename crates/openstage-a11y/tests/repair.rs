@@ -346,7 +346,7 @@ fn an_empty_heading_is_only_reported_as_empty() {
 fn files_a_repair_would_break_are_refused() {
     let signed = made(&p("", "Hello"), &[("_xmlsignatures/sig1.xml", "<s/>")]);
     assert!(offers("a.docx", &signed, &Default::default()).unwrap_err().to_string().contains("digital signature"));
-    assert!(offers("a.pptx", b"PK", &Default::default()).is_err());
+    assert!(offers("a.html", b"PK", &Default::default()).is_err());
 }
 
 #[test]

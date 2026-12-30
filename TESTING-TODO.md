@@ -89,9 +89,15 @@ no screen to share and no one to allow screen recording, so nothing below has be
 - [ ] **Open repaired files in Word** (engine 0.4.0). Run `openstage-a11y repairs <file.docx> --json`, then `openstage-a11y repair
   <file.docx> --to <new.docx>` with a few choices, on `docx-structure-problems` and a real document. Word must open the new
   file with no repair message, lists and headings must look right, and Word's own checker must agree that the problems are gone.
+- [x] **Open repaired presentations in PowerPoint** (engine 0.5.0). Done with five real ones on 2026-12-29: no repair message, and
+  its own checker names only slides that share a title. PowerPoint must open the new file with no repair message,
+  slides must look as they did apart from the repairs, and its own checker must agree that the problems are gone. Made-up
+  presentations pass a check against the file format's schema and look right in LibreOffice (2026-12-28).
 - [ ] **Compare a presentation and a web page in Ally and YuJa Panorama** (revision 1.2), the same way, with
   `pptx-look-clean\clean.pptx` and `html-structure-clean\clean.html`. Look above all at what Panorama says about slide
-  transitions and about contrast in theme colours.
+  transitions and about contrast in theme colours. The author ran five real presentations through YuJa Panorama on 2026-12-29,
+  before and after repair; revision 1.3 comes from what it found. Run again on
+  2026-12-30, the repaired files got 100, 100, 99, 100 and 100.
 - [ ] **Optional: compare with a checker you trust.** Run `openstage-a11y check <a help site or exported page>` and a
   browser checker you use on the same page; differences are worth a case in `testsets\a11y`.
 

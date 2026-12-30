@@ -1,7 +1,7 @@
-# Repairs of a Word file
+# Repairs of Word and PowerPoint files
 
-What the engine can do about each finding in a Word file (`docx`), and how a tool asks for it. The checks are in
-[A11Y-1](A11Y-1.md) section 6.3. PowerPoint files and web pages are checked, not repaired.
+What the engine can do about each finding in a Word file (`docx`) or a PowerPoint file (`pptx`), and how a tool asks for it.
+The checks are in [A11Y-1](A11Y-1.md) sections 6.3 and 6.4. Web pages are checked, not repaired.
 
 ## What a repair promises
 
@@ -21,7 +21,9 @@ It refuses a file with a digital signature, which any change would break, and a 
 | `automatic` | Safe to make without asking. |
 | `guided` | Shown first, with a suggestion, and made when a person agrees. |
 | `manual` | Needs words only a person can give. |
-| `by-hand` | Not made here; the finding's `fix` says what to do in Word. |
+| `by-hand` | Not made here; the finding's `fix` says what to do in Word or PowerPoint. |
+
+## A Word file
 
 | Rule | Tier | What it does |
 |---|---|---|
@@ -47,6 +49,27 @@ It refuses a file with a digital signature, which any change would break, and a 
 | `headings-none`, `table-merged`, `table-nested`, `text-box`, `captions-missing`, `access-restricted` | by-hand | |
 
 Taking an empty heading out can show a skipped level that it hid. A tool shows the new report, and offers what is in it.
+
+## A PowerPoint file
+
+| Rule | Tier | What it does |
+|---|---|---|
+| `page-title` | automatic when the first slide has a title, else guided (the file's name) | Writes the title in the presentation's properties. |
+| `page-lang` | automatic when the words say the language (50 or more) or the tag is only written wrongly, else guided | Sets the language of the text that names none. |
+| `lang-mismatch` | guided | Sets the language of text marked as being in the wrong one. |
+| `slide-title` | guided when a line at the top of the slide looks like its title, else manual | The line at the top becomes the title and keeps its place and its look; an empty title box goes. With no such line, the words given go in the slide's empty title box when nothing is in its way, where they can be seen, or else in a title just above the slide's top edge, which screen readers read and nobody sees when the slides are shown. The offer says which. The new title is read first when that hides nothing. |
+| `slide-title-same` | manual | Gives the slide the title the author types. The offer names every slide with the title and suggests nothing: a number added to it would say nothing about the slide. With no answer the title stays as it is. |
+| `slide-order` | automatic for the title; guided for the rest (`above`); by-hand when it would hide something | Moves the title to the start of the reading order, or a thing to just before what stands under it. Nothing changes place on the slide. Things later in the order are drawn over earlier ones, so where a move could change what is seen, it is left to a person. |
+| `slide-transition` | guided | Takes the effect or the timing off. Slides then move on with a click. |
+| `alt-missing`, `alt-weak` | manual | Writes the description, or marks the object as decorative. |
+| `contrast-text` | guided | Changes the colour of that pair on the slide to the nearest shade that passes. Over a picture, it is one that passes on both the darkest and the lightest part under the words. A link keeps the new colour in place of the theme's link colour. |
+| `table-headers` | guided, or by-hand as for a Word file | Turns on the table's header row. Cells with a fill of their own keep the text colour they had. |
+| `list-unmarked` | guided | Takes the typed marks off and makes real bullets or numbers, with the same numbers. In a list of separate text boxes, each box keeps its place and its number. The words move a little to the right when the number would touch them. |
+| `link-vague`, `link-address` | manual | Changes the link's words, not where it goes. |
+| `text-small` | guided | Makes the text 9 points as shown, or the size given, allowing for PowerPoint's own shrinking to fit. |
+| `table-merged`, `captions-missing` | by-hand | |
+
+Notes, animations, layouts, masters and themes are not changed.
 
 ## Asking for repairs
 
@@ -91,5 +114,5 @@ program that reads them from a disk uses `paths::on_disk`, which holds to the sa
 ## How it is tested
 
 `crates/openstage-a11y/tests/repair.rs` makes each repair by itself on the test set's Word files, and looks that its finding is
-gone, that only the tags it may touch differ, and that every other part is the same; then all of them together. **Not yet
-seen in Word itself** (TESTING-TODO.md).
+gone, that only the tags it may touch differ, and that every other part is the same; then all of them together. `tests/repair_slides.rs` does the same for
+presentations it makes itself. **Repaired presentations have not been opened in PowerPoint yet** (TESTING-TODO.md).
